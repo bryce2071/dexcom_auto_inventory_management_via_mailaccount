@@ -33,7 +33,13 @@ _STANDARD_LAUFZEIT = {
     "ONE+": {"tage": 10, "nachlauf_h": 12},
 }
 _STANDARD_MELDEN = {"wechsel": True, "neu_erkannt": True, "lieferung": True, "ersatz": True, "rezept": True,
-                   "transmitter": True}
+                   "transmitter": True, "vorzeitig": True}
+# Auswahlliste „Grund für das vorzeitige Ende“ (in der Karte erweiterbar, in den Einstellungen änderbar)
+_STANDARD_GRUENDE = ["Sensorfehler", "Signalverlust", "Ungenaue Werte", "Aufwärmen fehlgeschlagen", "Pflaster gelöst",
+                     "Abgerissen / hängen geblieben", "Applikator defekt", "Hautreizung / Schmerzen",
+                     "Untersuchung (MRT, Röntgen, OP)"]
+GRUENDE_MAX = 40
+GRUND_LAENGE = 80
 _STANDARD_EINST = {
     "laufzeit": _STANDARD_LAUFZEIT,
     "modell_lieferung": "G7",
@@ -55,6 +61,10 @@ _STANDARD_EINST = {
     "transmitter_tage": 90,
     "transmitter_je_lieferung": 1,
     "transmitter_vorlauf_tage": 7,
+    # Ein Sensor gilt als vorzeitig beendet, wenn er mehr als so viele Stunden vor dem geplanten Ende
+    # ersetzt bzw. entfernt wurde (ein Wechsel kurz vorher ist normal) – dann wird nach dem Grund gefragt.
+    "vorzeitig_ab_h": 12,
+    "vorzeitig_gruende": _STANDARD_GRUENDE,
 }
 _SENSOR_FELDER = ["modell", "ref", "lot", "hergestellt", "verwendbar_bis", "gtin", "code", "sn",
                   "gesetzt", "entfernt", "notiz", "quelle", "aus_bestand"]
@@ -164,6 +174,41 @@ def _tage_txt(h):
 
 def _sensoren_txt(n):
     return str(n) + (" Sensor" if n == 1 else " Sensoren")
+
+
+def _dauer_txt(h):
+    """Stunden als „1 Tag 13 h“, „2 Tage“, „13 h“ oder „45 min“."""
+    if h is None:
+        return "?"
+    try:
+        m = int(round(float(h) * 60))
+    except Exception:
+        return "?"
+    if m < 60:
+        return str(max(0, m)) + " min"
+    std = int(round(m / 60.0))
+    if std < 24:
+        return str(std) + " h"
+    t, r = divmod(std, 24)
+    return str(t) + (" Tag" if t == 1 else " Tage") + ((" " + str(r) + " h") if r else "")
+
+
+def _vorzeitig_ab(einst):
+    """Stunden vor dem geplanten Ende, ab denen ein Wechsel als vorzeitig gilt (Standard 12)."""
+    try:
+        return min(96.0, max(0.0, float((einst or {}).get("vorzeitig_ab_h", 12))))
+    except Exception:
+        return 12.0
+
+
+def _gruende_sauber(liste):
+    """Auswahlliste der Gründe: Texte gekürzt, ohne leere Einträge und Dubletten (Groß-/Kleinschreibung egal)."""
+    aus = []
+    for g in liste if isinstance(liste, list) else []:
+        t = _txt(g, GRUND_LAENGE) if isinstance(g, str) else ""
+        if t and t.casefold() not in [x.casefold() for x in aus]:
+            aus.append(t)
+    return aus[:GRUENDE_MAX]
 
 
 def _modell_norm(m):
@@ -727,7 +772,11 @@ def _ableiten(mails, daten, jetzt, tz):
 
 
 def _sensoren_auswerten(sensoren, einst, jetzt, tz):
+    """Laufzeit, Status und Ende je Sensor. Vorzeitig = mehr als „vorzeitig_ab_h“ vor dem geplanten Ende
+    ersetzt bzw. entfernt; „frueher_h“ sagt, wie viel früher. Ohne Antwort (Grund, reklamiert ja/nein)
+    ist „frage_offen“ gesetzt – eine Reklamation mit Grund zählt als Antwort."""
     srt = sorted(sensoren, key=lambda s: str(s.get("gesetzt") or ""))
+    toleranz = _vorzeitig_ab(einst)
     aus = []
     for i, s in enumerate(srt):
         tage, nach_h = _laufzeit(einst, s.get("modell"))
@@ -746,18 +795,28 @@ def _sensoren_auswerten(sensoren, einst, jetzt, tz):
             if nach is not None:
                 gehalten = min(gehalten, (nach - st0).total_seconds() / 3600.0)
             gehalten = max(0.0, gehalten)
+        frueher = None
+        if weg is not None and ende is not None and weg < ende:
+            frueher = (ende - weg).total_seconds() / 3600.0
         if weg is not None:
-            status = "vorzeitig" if (gehalten is not None and gehalten < soll_h - 12) else "verbraucht"
+            status = "vorzeitig" if (frueher is not None and frueher > toleranz) else "verbraucht"
         elif ende is not None and jetzt < ende:
             status = "laeuft"
         elif nach is not None and jetzt < nach:
             status = "nachlauf"
         else:
             status = "abgelaufen"
+        r = s.get("reklamation") or {}
+        vz = s.get("vorzeitig") or {}
+        grund = vz.get("grund") or (r.get("grund") if r.get("am") else "") or ""
+        beantwortet = bool(vz.get("grund")) or bool(r.get("am") and r.get("grund"))
         x = dict(s)
         x.update({"start": _iso(st0), "ende": _iso(ende), "nachlauf_bis": _iso(nach) if nach_h else None,
                   "entfernt_eff": _iso(weg), "entfernt_manuell": weg_manuell, "gehalten_h": round(gehalten, 1) if gehalten is not None else None,
                   "soll_h": soll_h, "status": status,
+                  "frueher_h": round(frueher, 1) if frueher is not None else None,
+                  "ende_grund": grund, "reklamiert": bool(r.get("am")),
+                  "frage_offen": status == "vorzeitig" and not beantwortet,
                   "rest_h": round((ende - jetzt).total_seconds() / 3600.0, 1) if (status == "laeuft" and ende) else None,
                   "tag": int((jetzt - st0).total_seconds() // 86400) + 1 if (status in ("laeuft", "nachlauf") and st0) else None,
                   "verfall_ueberschritten": bool(_datum(s.get("verwendbar_bis")) and g and _datum(s.get("verwendbar_bis")) < g.date())})
@@ -1037,6 +1096,14 @@ def _auswerten(daten, mails, jetzt, tz):
     for s in sens:
         if s.get("quelle") == "automatisch" and not s.get("lot") and s["status"] in ("laeuft", "nachlauf"):
             warn.append({"art": "foto", "text": "Aktueller Sensor ohne Etikett-Daten – Etikett-Foto in der Karte aufnehmen."})
+    # Vorzeitig beendete Sensoren der letzten 30 Tage ohne Angabe des Grundes
+    for s in sens:
+        weg = _zeit(s.get("entfernt_eff"), tz) if s.get("frage_offen") else None
+        if weg is not None and jetzt - weg < timedelta(days=30):
+            g = _zeit(s.get("gesetzt"), tz)
+            warn.append({"art": "vorzeitig", "id": s["id"],
+                         "text": (s.get("modell") or "") + "-Sensor vom " + (g.strftime("%d.%m.") if g else "?") + " wurde "
+                         + _dauer_txt(s.get("frueher_h")) + " vor Ablauf beendet – Grund angeben."})
     # Transmitter (nur solange G6 im Einsatz ist)
     t_akt = txl["aktuell"]
     tb = txl["bestand"]
@@ -1106,6 +1173,24 @@ def _meldungen_faellig(a, daten, jetzt, tz):
             aus.append({"key": key, "art": "wechsel", "titel": "Dexcom: Sensorwechsel", "text": text.strip(), "tag": "dexcom-wechsel"})
     if not (9 <= jetzt.hour < 21):
         return aus
+    if melden.get("vorzeitig"):
+        # Frage nach dem Grund – erst 30 min nach dem Ende (wer den neuen Sensor in der Karte einträgt,
+        # wird dort gleich gefragt), höchstens 3 Tage danach und einmal je Sensor
+        for s in a["sensoren"]:
+            weg = _zeit(s.get("entfernt_eff"), tz) if s.get("frage_offen") else None
+            if weg is None or not (timedelta(minutes=30) <= jetzt - weg <= timedelta(days=3)):
+                continue
+            if start and weg.date() < start:
+                continue
+            key = "vorzeitig:" + s["id"]
+            if key in gem:
+                continue
+            g = _zeit(s.get("gesetzt"), tz)
+            text = ((s.get("modell") or "") + "-Sensor vom " + (g.strftime("%d.%m.") if g else "?") + " wurde " + _wann(weg, jetzt)
+                    + " beendet – " + _dauer_txt(s.get("frueher_h")) + " vor Ablauf (gehalten " + _tage_txt(s.get("gehalten_h"))
+                    + "). Antippen: Grund angeben und ob er reklamiert wurde.")
+            aus.append({"key": key, "art": "vorzeitig", "titel": "Dexcom: Sensor vorzeitig beendet", "text": text,
+                        "tag": "dexcom-vorzeitig", "frage": s["id"]})
     txl = a.get("transmitter") or {}
     ta = txl.get("aktuell")
     tw = txl.get("wechsel_am")
@@ -1218,6 +1303,8 @@ def _normalisieren(d):
     gm = dict(_STANDARD_EINST["gtin_modell"])
     gm.update((d.get("einstellungen") or {}).get("gtin_modell") or {})
     e["gtin_modell"] = gm
+    vg = e.get("vorzeitig_gruende")
+    e["vorzeitig_gruende"] = _gruende_sauber(vg) if isinstance(vg, list) else list(_STANDARD_GRUENDE)
     k = d.get("korrekturen") or {}
     return {
         "version": 1,
@@ -1248,7 +1335,8 @@ def _leerer_sensor(jetzt):
     return {"id": _neue_id("s"), "modell": None, "ref": "", "lot": "", "hergestellt": None, "verwendbar_bis": None,
             "gtin": "", "code": "", "sn": "", "sn_uebernommen": False, "gesetzt": None, "sitzung_start": None,
             "ende_quelle": None, "entfernt": None, "notiz": "", "quelle": "hand", "aus_bestand": True,
-            "reklamation": None, "foto": None, "erstellt": _iso(jetzt), "geaendert": _iso(jetzt), "verlauf": []}
+            "reklamation": None, "vorzeitig": None, "foto": None, "erstellt": _iso(jetzt), "geaendert": _iso(jetzt),
+            "verlauf": []}
 
 
 def _sensor_feld(k, v, tz):
@@ -1565,9 +1653,15 @@ def _reklamation_aktion(daten, sid, aktion, p, jetzt, tz):
                 s["entfernt"] = _iso(ausfall)
         r.setdefault("erstellt", _iso(jetzt))
         s["reklamation"] = r
+        if s.get("vorzeitig"):
+            s["vorzeitig"] = dict(s["vorzeitig"], reklamiert=True)
+        if p.get("grund_merken") and r.get("grund") and any(x is s for x in daten["sensoren"]):
+            _grund_merken(daten, r["grund"])
         _eintrag(s, jetzt, ("reklamiert am " if neu else "Reklamation geändert: ") + am.strftime("%d.%m.%Y") + ((" (Fall " + r["fall"] + ")") if r.get("fall") else ""))
     elif aktion == "aufheben":
         s["reklamation"] = None
+        if s.get("vorzeitig"):
+            s["vorzeitig"] = dict(s["vorzeitig"], reklamiert=False)
         _eintrag(s, jetzt, "Reklamation entfernt")
     elif aktion in ("ersatz_erhalten", "ersatz_offen", "erledigt", "wieder_offen"):
         if not r.get("am"):
@@ -1590,6 +1684,100 @@ def _reklamation_aktion(daten, sid, aktion, p, jetzt, tz):
         return {"ok": False, "fehler": "Unbekannte Aktion: " + str(aktion)}
     s["geaendert"] = _iso(jetzt)
     return {"ok": True, "id": sid}
+
+
+def _grund_merken(daten, grund):
+    """Neuen Grund in die Auswahlliste aufnehmen (ohne Dubletten, Groß-/Kleinschreibung egal). True = neu."""
+    g = _txt(grund, GRUND_LAENGE)
+    e = daten["einstellungen"]
+    liste = _gruende_sauber(e.get("vorzeitig_gruende") or [])
+    if not g or g.casefold() in [x.casefold() for x in liste] or len(liste) >= GRUENDE_MAX:
+        return False
+    e["vorzeitig_gruende"] = liste + [g]
+    return True
+
+
+def _ja_nein(v):
+    """True/False aus Schalter, „ja“/„nein“ usw.; None = nicht angegeben, "?" = nicht lesbar."""
+    if v is None or v == "":
+        return None
+    if isinstance(v, bool):
+        return v
+    t = str(v).strip().lower()
+    if t in ("true", "1", "ja", "yes", "on"):
+        return True
+    if t in ("false", "0", "nein", "no", "off"):
+        return False
+    return "?"
+
+
+def _vorzeitig_aktion(daten, p, jetzt, tz):
+    """Grund für das vorzeitige Ende eines Sensors speichern und ob er reklamiert wurde – „ja“ legt die
+    Reklamation an (wie „Reklamiert …“ in der Karte). Optional das Ende korrigieren („entfernt“) und einen
+    neuen Grund in die Auswahlliste aufnehmen („merken“). Aktion „zuruecksetzen“ löscht die Antwort."""
+    sid = str(p.get("sensor_id") or "").strip()
+    s = None
+    for x in daten["sensoren"]:
+        if x["id"] == sid:
+            s = x
+    if s is None:
+        return {"ok": False, "fehler": "Sensor nicht gefunden."}
+    aktion = str(p.get("aktion") or "speichern").strip()
+    if aktion == "zuruecksetzen":
+        if s.get("vorzeitig"):
+            s["vorzeitig"] = None
+            _eintrag(s, jetzt, "Grund für das vorzeitige Ende entfernt")
+            s["geaendert"] = _iso(jetzt)
+        return {"ok": True, "id": sid}
+    if aktion != "speichern":
+        return {"ok": False, "fehler": "Unbekannte Aktion: " + aktion}
+    grund = _txt(p.get("grund"), GRUND_LAENGE)
+    if not grund:
+        return {"ok": False, "fehler": "Bitte einen Grund angeben."}
+    reklamiert = _ja_nein(p.get("reklamiert"))
+    if reklamiert == "?":
+        return {"ok": False, "fehler": "„reklamiert“ bitte mit ja oder nein angeben."}
+    r = dict(s.get("reklamation") or {})
+    if r.get("am"):
+        if reklamiert is False:
+            return {"ok": False, "fehler": "Der Sensor ist als reklamiert eingetragen – die Reklamation zuerst im Sensor entfernen."}
+        reklamiert = True
+    elif reklamiert is None:
+        return {"ok": False, "fehler": "Bitte angeben, ob der Sensor reklamiert wurde (ja oder nein)."}
+    weg = None
+    if p.get("entfernt") not in (None, ""):
+        weg = _zeit(p.get("entfernt"), tz)
+        if weg is None:
+            return {"ok": False, "fehler": "Ende nicht lesbar: " + str(p.get("entfernt"))}
+        if weg > jetzt + timedelta(hours=1):
+            return {"ok": False, "fehler": "Das Ende liegt in der Zukunft."}
+        g = _zeit(s.get("gesetzt"), tz)
+        if g is not None and weg <= g:
+            return {"ok": False, "fehler": "Das Ende liegt vor dem Setzen des Sensors."}
+    # Reklamation zuerst anlegen: scheitert sie (z. B. Datum nicht lesbar), bleibt alles unverändert
+    if reklamiert and not r.get("am"):
+        werte = {"am": p.get("am"), "grund": grund}
+        if p.get("fall"):
+            werte["fall"] = p.get("fall")
+        if weg is not None:
+            werte["ausfall_am"] = _iso(weg)
+        erg = _reklamation_aktion(daten, sid, "setzen", werte, jetzt, tz)
+        if not erg.get("ok"):
+            return erg
+    elif r.get("am") and not r.get("grund"):
+        r["grund"] = grund
+        s["reklamation"] = r
+    if weg is not None and s.get("entfernt") != _iso(weg):
+        s["entfernt"] = _iso(weg)
+        _eintrag(s, jetzt, "Ende korrigiert: " + weg.strftime("%d.%m. %H:%M"))
+    alt = s.get("vorzeitig") or {}
+    s["vorzeitig"] = {"grund": grund, "reklamiert": bool(reklamiert), "am": _iso(jetzt)}
+    if alt.get("grund") != grund or alt.get("reklamiert") != bool(reklamiert):
+        _eintrag(s, jetzt, ("Grund geändert: " if alt.get("grund") else "Grund für vorzeitiges Ende: ") + grund
+                 + (" · reklamiert" if reklamiert else " · nicht reklamiert"))
+    neu_in_liste = _grund_merken(daten, grund) if _ja_nein(p.get("merken")) is True else False
+    s["geaendert"] = _iso(jetzt)
+    return {"ok": True, "id": sid, "reklamiert": bool(reklamiert), "neu_in_liste": neu_in_liste}
 
 
 def _fall_aktion(daten, fid, aktion, p, jetzt, tz):
@@ -1810,14 +1998,16 @@ def _einst_sauber(neu, alt):
     for k, lo, hi in (("quartal_anzahl", 0, 60), ("ersatz_anzahl", 0, 10), ("wechsel_vorlauf_h", 0, 48), ("ruhe_von", 0, 23),
                       ("ruhe_bis", 0, 23), ("ersatz_tage", 1, 60), ("rezept_vorlauf_tage", 1, 120), ("knapp_tage", 0, 60),
                       ("foto_tage", 1, 60), ("transmitter_tage", 30, 200), ("transmitter_je_lieferung", 0, 5),
-                      ("transmitter_vorlauf_tage", 0, 60)):
+                      ("transmitter_vorlauf_tage", 0, 60), ("vorzeitig_ab_h", 0, 96)):
         if k in neu and neu[k] not in (None, ""):
             try:
                 v = float(str(neu[k]).replace(",", "."))
-                e[k] = int(v) if k != "wechsel_vorlauf_h" else v
+                e[k] = v if k in ("wechsel_vorlauf_h", "vorzeitig_ab_h") else int(v)
                 e[k] = min(hi, max(lo, e[k]))
             except Exception:
                 pass
+    if isinstance(neu.get("vorzeitig_gruende"), list):
+        e["vorzeitig_gruende"] = _gruende_sauber(neu["vorzeitig_gruende"])
     if "modell_lieferung" in neu and _modell_norm(neu["modell_lieferung"]):
         e["modell_lieferung"] = _modell_norm(neu["modell_lieferung"])
     if "notify" in neu:

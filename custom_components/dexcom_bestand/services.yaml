@@ -98,9 +98,47 @@ reklamation:
     grund:
       selector:
         text:
+    grund_merken:
+      selector:
+        boolean:
     notiz:
       selector:
         text:
+
+vorzeitig:
+  fields:
+    sensor_id:
+      required: true
+      example: s1a2b3c4d
+      selector:
+        text:
+    aktion:
+      default: speichern
+      selector:
+        select:
+          options: ["speichern", "zuruecksetzen"]
+    grund:
+      example: Pflaster gelöst
+      selector:
+        text:
+    reklamiert:
+      selector:
+        boolean:
+    am:
+      example: "2026-12-01"
+      selector:
+        text:
+    fall:
+      example: 260101-000123
+      selector:
+        text:
+    entfernt:
+      example: "2026-12-01 07:10"
+      selector:
+        text:
+    merken:
+      selector:
+        boolean:
 
 fall:
   fields:

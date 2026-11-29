@@ -11,6 +11,9 @@
  *   im Gerät gelesen (BarcodeDetector über https, sonst eigener Leser dexcom-dm.js) und füllt GTIN, REF/PN,
  *   LOT, Herstell- und Verfallsdatum, ggf. SN; das Foto wird in HA gespeichert (Dienst „foto“) und nach
  *   7 Tagen gelöscht
+ * - Vorzeitig beendete Sensoren: zeigt, wie viel früher sie endeten, und fragt nach dem Grund (Auswahlliste,
+ *   um eigene Gründe erweiterbar) und ob reklamiert wurde (Dienst „vorzeitig“) – nach dem Eintragen des
+ *   nächsten Sensors, über den Hinweis oben und über die Benachrichtigung (Link mit ?dexcom_frage=<id>)
  * - Lieferungen: nächste (angekündigt/überfällig), Quartalspakete, Ersatz, Webshop, DHL-Verlauf;
  *   Art, Anzahl, Modell und Zustellung korrigieren, Lieferung von Hand eintragen
  * - Reklamationen: Support-Fälle aus den Mails und Reklamationen aus der Karte mit Ersatz-Status
@@ -21,7 +24,7 @@
  *   titel: ""
  *   tab: sensoren | lieferungen | reklamationen
  */
-const DXK_VERSION = "1.2.5";
+const DXK_VERSION = "1.3.0";
 const WT = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
 const NB = " ";
 const TABS = [
@@ -58,9 +61,12 @@ export const FALL_STATUS = {
 };
 const FALL_KURZ = { offen: "ohne Antwort", zugesagt: "zugesagt", unterwegs: "Ersatz unterwegs", erhalten: "Ersatz erhalten", abgelehnt: "abgelehnt", erledigt: "erledigt" };
 const GRUENDE = ["Sensorfehler", "Signalverlust", "Aufwärmen fehlgeschlagen", "Ungenaue Werte", "Pflaster gelöst", "Applikator defekt"];
+// Auswahl „+ Neuer Grund …“ in der Liste der Gründe (dann erscheint ein Textfeld)
+const NEU_GRUND = "__neu__";
 const MELDEN = [
   ["wechsel", "Sensorwechsel fällig", "kurz vor Ablauf des aktuellen Sensors"],
   ["neu_erkannt", "Neuer Sensor erkannt", "mit Erinnerung ans Etikett-Foto"],
+  ["vorzeitig", "Sensor vorzeitig beendet", "fragt nach dem Grund und ob reklamiert wurde"],
   ["lieferung", "Lieferung überfällig / Bestand knapp", "9–21 Uhr, höchstens alle 3 Tage"],
   ["ersatz", "Ersatz fehlt", "nach einer Reklamation ohne Ersatzpaket"],
   ["rezept", "Folgerezept fällig", "vor dem Termin aus der Dexcom-Mail"],
@@ -168,6 +174,40 @@ export function tageText(h) {
   const t = Math.round(h / 2.4) / 10;
   const s = String(t).replace(".", ",");
   return `${s}${NB}${s === "1" ? "Tag" : "Tage"}`;
+}
+
+// Gehalten von Soll: „8,4 von 10 Tagen“, „20 h von 10 Tagen“
+export function gehaltenText(h, soll) {
+  const s = tageText(soll).replace(/Tage$/, "Tagen");
+  if (h === null || h === undefined || Number.isNaN(Number(h))) return `– von ${s}`;
+  if (h < 36) return `${tageText(h)} von ${s}`;
+  return `${tageText(h).replace(/\s+Tage?$/, "")} von ${s}`;
+}
+
+// Zeitspanne in Stunden: „1 Tag 13 h“ (kurz „1 T 13 h“), „2 Tage“, „13 h“, „45 min“
+export function dauerText(h, kurz = false) {
+  if (h === null || h === undefined || h === "" || Number.isNaN(Number(h))) return "–";
+  const min = Math.round(Number(h) * 60);
+  if (min < 60) return `${Math.max(0, min)}${NB}min`;
+  const std = Math.round(min / 60);
+  if (std < 24) return `${std}${NB}h`;
+  const t = Math.floor(std / 24);
+  const r = std % 24;
+  const tage = kurz ? `${t}${NB}T` : `${t}${NB}${t === 1 ? "Tag" : "Tage"}`;
+  return r ? `${tage} ${r}${NB}h` : tage;
+}
+
+// Auswahlliste der Gründe für ein vorzeitiges Ende (aus den Einstellungen der Integration)
+export function gruendeListe(daten) {
+  const e = (daten && daten.einstellungen) || {};
+  return Array.isArray(e.vorzeitig_gruende) ? e.vorzeitig_gruende.filter((g) => typeof g === "string" && g.trim()) : GRUENDE.slice();
+}
+
+// Pulldown mit den Gründen und „+ Neuer Grund …“; ein Grund, der nicht (mehr) in der Liste steht, bleibt wählbar
+export function grundAuswahl(gewaehlt, gruende) {
+  const liste = gruende.slice();
+  if (gewaehlt && gewaehlt !== NEU_GRUND && !liste.includes(gewaehlt)) liste.push(gewaehlt);
+  return `<select data-f="grund" class="voll"><option value=""${gewaehlt ? "" : " selected"}>– bitte wählen –</option>${liste.map((g) => `<option value="${esc(g)}"${g === gewaehlt ? " selected" : ""}>${esc(g)}</option>`).join("")}<option value="${NEU_GRUND}"${gewaehlt === NEU_GRUND ? " selected" : ""}>+ Neuer Grund …</option></select>`;
 }
 
 // Wert für <input type="datetime-local"> in der HA-Zeitzone
@@ -412,7 +452,10 @@ export function sensorStatus(s) {
   if (s.status === "laeuft") return { text: s.tag ? `läuft · Tag ${s.tag}` : "läuft", cls: "ok" };
   if (s.status === "nachlauf") return { text: "Nachlaufzeit", cls: "warn" };
   if (s.status === "abgelaufen") return { text: "abgelaufen", cls: "warn" };
-  if (s.status === "vorzeitig") return { text: `nur ${tageText(s.gehalten_h)}`, cls: "rot" };
+  if (s.status === "vorzeitig") {
+    const ok = s.frueher_h !== null && s.frueher_h !== undefined;
+    return { text: ok ? `${dauerText(s.frueher_h, true)} zu früh` : `nur ${tageText(s.gehalten_h)}`, cls: "rot" };
+  }
   if (s.status === "verbraucht") return { text: `${tageText(s.gehalten_h)} gehalten`, cls: "" };
   return { text: s.status || "", cls: "" };
 }
@@ -578,7 +621,10 @@ function hinweiseHtml(m) {
   const w = (m.daten.warnungen || []).filter((x) => x.art !== "foto");
   if (!w.length) return "";
   const ic = { lieferung: "mdi:truck-alert-outline", knapp: "mdi:package-variant-remove", ersatz: "mdi:message-alert-outline", rezept: "mdi:file-document-alert-outline", bestand: "mdi:alert-outline", inventur: "mdi:clipboard-list-outline", sendung: "mdi:package-variant-closed-check", transmitter: "mdi:access-point" };
-  return w.map((x) => `<div class="hinweis warn">${icon(ic[x.art] || "mdi:alert-outline")}<span>${esc(x.text)}</span></div>`).join("");
+  return w.map((x) => (x.art === "vorzeitig" && x.id
+    // Frage nach dem Grund: antippen öffnet sie
+    ? `<div class="hinweis frage" data-a="vorzeitig-frage" data-id="${esc(x.id)}" role="button" tabindex="0">${icon("mdi:comment-question-outline")}<span>${esc(x.text)}</span>${icon("mdi:chevron-right")}</div>`
+    : `<div class="hinweis warn">${icon(ic[x.art] || "mdi:alert-outline")}<span>${esc(x.text)}</span></div>`)).join("");
 }
 
 function sensorZeile(s, m) {
@@ -587,8 +633,12 @@ function sensorZeile(s, m) {
   const p = teile(s.gesetzt, m.tz);
   const titel = [s.modell || "?", s.lot ? `LOT ${s.lot}` : s.quelle === "automatisch" ? "automatisch erkannt" : s.quelle === "verlauf" ? "aus dem Verlauf" : ""].filter(Boolean).join(" · ");
   const chips = [`<span class="badge ${st.cls}">${esc(st.text)}</span>`];
+  const vorzeitig = s.status === "vorzeitig";
+  // vorzeitig beendet: Grund (oder die offene Frage danach) und ob reklamiert wurde
+  if (vorzeitig && s.frage_offen) chips.push(`<span class="badge warn" data-a="vorzeitig-frage" data-id="${esc(s.id)}" role="button" tabindex="0">${icon("mdi:comment-question-outline")}Grund?</span>`);
+  else if (vorzeitig && s.ende_grund) chips.push(`<span class="badge grund" title="${esc(s.ende_grund)}">${esc(s.ende_grund)}</span>`);
   if (s.reklamation && s.reklamation.am) chips.push(`<span class="badge ${fallCls(f)}">${icon("mdi:message-alert-outline")}reklamiert ${esc(datumText(s.reklamation.am, m.tz, false))}${f ? " · " + esc(fallText(f, m.tz)) : ""}</span>`);
-  else if (s.status === "vorzeitig") chips.push(`<span class="badge warn">reklamieren?</span>`);
+  else if (vorzeitig && !s.frage_offen) chips.push(`<span class="badge">nicht reklamiert</span>`);
   if (s.verfall_ueberschritten) chips.push(`<span class="badge rot">Verfall überschritten</span>`);
   if (s.foto && s.foto.id) chips.push(`<span class="badge">${icon("mdi:camera-outline")}Foto</span>`);
   return `<div class="z" data-a="sensor" data-id="${esc(s.id)}" role="button" tabindex="0">
@@ -764,7 +814,22 @@ function sensorAnsicht(d, m) {
   const quelle = { foto: "Etikett-Foto", hand: "von Hand", automatisch: "automatisch erkannt (CGM-Integration)", verlauf: "aus dem HA-Verlauf nachgetragen" }[s.quelle] || s.quelle;
   let lauf = "";
   if (s.status === "laeuft") lauf = `noch ${restText(new Date(s.ende).getTime() - m.jetzt)}`;
-  else if (s.gehalten_h !== null && s.gehalten_h !== undefined) lauf = `${tageText(s.gehalten_h)} von ${tageText(s.soll_h)}`;
+  else if (s.gehalten_h !== null && s.gehalten_h !== undefined) lauf = gehaltenText(s.gehalten_h, s.soll_h);
+  const vorzeitig = s.status === "vorzeitig";
+  // wie viel früher als geplant (auch bei einem normalen Wechsel kurz vor dem Ende)
+  const frueher = s.frueher_h !== null && s.frueher_h !== undefined && s.frueher_h >= 0.5 && s.entfernt_eff
+    ? wert("Früher beendet", `<b>${esc(dauerText(s.frueher_h))}</b> vor dem geplanten Ende`, vorzeitig ? "" : "gilt als normaler Wechsel")
+    : "";
+  let vorz = "";
+  if (vorzeitig) {
+    const vz = s.vorzeitig || null;
+    const reklamiertText = r && r.am ? "ja" : vz ? "nein" : "";
+    vorz = `<div class="abschnitt">Vorzeitiges Ende</div>
+${s.frage_offen ? `<div class="frage">${icon("mdi:comment-question-outline")}<span>Warum wurde der Sensor ${esc(dauerText(s.frueher_h))} früher beendet${r && r.am ? "" : " – und wurde er reklamiert"}?</span></div>` : ""}
+${wert("Grund", s.ende_grund ? esc(s.ende_grund) : "")}
+${wert("Reklamiert", reklamiertText, reklamiertText === "nein" ? "Später doch reklamiert? Unten unter „Reklamiert …“ eintragen." : "")}
+<div class="aktionen">${knopf("vorzeitig", s.frage_offen ? "Grund angeben" : "Ändern", s.frage_offen ? "haupt" : "", d, s.frage_offen ? "mdi:comment-question-outline" : "mdi:pencil-outline")}</div>`;
+  }
   let rek = "";
   if (r && r.am) {
     rek = `<div class="abschnitt">Reklamation</div>
@@ -784,7 +849,7 @@ ${knopf("rek-entfernen", "Entfernen", "rot", d)}
   } else {
     rek = `<div class="abschnitt">Reklamation</div>
 <div class="info klein">${icon("mdi:information-outline")}<span>${s.status === "vorzeitig" ? `Hat nur ${tageText(s.gehalten_h)} gehalten. ` : ""}Bei Dexcom reklamieren (Webportal dexcom.com/DETechSupport oder ${TEL_TECHNIK.replace(/^0800(\d{3})(\d{4})$/, "0800 $1 $2")}), dann hier markieren. Die Fallnummer aus der Bestätigungsmail wird automatisch zugeordnet, das Ersatzpaket per DHL-Mail erkannt.</span></div>
-<div class="aktionen">${knopf("reklamieren", "Reklamiert …", "haupt", d, "mdi:message-alert-outline")}</div>`;
+<div class="aktionen">${knopf("reklamieren", "Reklamiert …", s.frage_offen ? "" : "haupt", d, "mdi:message-alert-outline")}</div>`;
   }
   const verlauf = (s.verlauf || []).slice().reverse().map((v) => `<div class="mz"><span class="mn">${esc(v.was)}</span><span>${esc(tagZeit(v.z, tz, m.heute))}</span></div>`).join("");
   return `${dKopf(`${s.modell || "Sensor"} vom ${datumText(s.gesetzt, tz)}`, d)}
@@ -793,6 +858,8 @@ ${wert("Status", `<span class="badge ${st.cls}">${esc(st.text)}</span>`, lauf)}
 ${wert("Gesetzt", esc(tagZeit(s.gesetzt, tz, m.heute)), s.start && s.start !== s.gesetzt ? `Sitzung ab ${esc(tagZeit(s.start, tz, m.heute))}` : "")}
 ${wert(s.status === "laeuft" ? "Endet" : "Ende (Soll)", esc(tagZeit(s.ende, tz, m.heute)), s.nachlauf_bis ? `Nachlaufzeit bis ${esc(tagZeit(s.nachlauf_bis, tz, m.heute))}` : "")}
 ${wert("Entfernt", s.entfernt_eff && s.status !== "laeuft" ? esc(tagZeit(s.entfernt_eff, tz, m.heute)) + (s.entfernt_manuell ? "" : " <small>(nächster Sensor)</small>") : "")}
+${frueher}
+${vorz}
 <div class="abschnitt">Etikett</div>
 ${wert("LOT", s.lot ? `<b>${esc(s.lot)}</b>` : `<span class="klein">fehlt</span>`)}
 ${wert("REF / PN", esc(s.ref || ""))}
@@ -865,21 +932,63 @@ ${fehlerZeile(d)}
 ${dFuss(knopf("zurueck-ansicht", neu ? "Abbrechen" : "Zurück", "", d), knopf("sensor-speichern", "Speichern", "haupt", d, "mdi:content-save-outline"))}`;
 }
 
+// Grund wählen: Pulldown der Gründe, bei „+ Neuer Grund …“ zusätzlich ein Textfeld (kommt in die Liste)
+function grundFelder(f, m) {
+  return feld("Grund", grundAuswahl(f.grund, gruendeListe(m.daten)))
+    + (f.grund === NEU_GRUND ? feld("", eingabe("grund_neu", f.grund_neu, { ph: "Neuer Grund, z. B. beim Sport abgerissen" }), "Wird in die Auswahlliste aufgenommen (Einstellungen → Vorzeitiges Ende)") : "");
+}
+
 function reklamationForm(d, m) {
   const f = d.f;
   const tx = d.art === "transmitter";
-  const gruende = tx ? GRUENDE_TX : GRUENDE;
+  const gruende = GRUENDE_TX;
   return `${dKopf(tx ? "Transmitter reklamieren" : "Reklamation", d)}
 <div class="inhalt">
 ${feld("Reklamiert am", eingabe("am", f.am, { type: "date", cls: "mittel2" }))}
 ${feld("Ausgefallen am", eingabe("ausfall_am", f.ausfall_am, { type: "datetime-local", cls: "mittel2" }), tx ? "Wann der Transmitter nicht mehr ging (beendet ihn)" : "Wann der Sensor nicht mehr ging (setzt auch „entfernt“)")}
 ${feld("Fallnummer", eingabe("fall", f.fall, { ph: "z. B. 260101-000123 (optional)" }), "Kommt per Mail und wird sonst automatisch zugeordnet")}
-${feld("Grund", `<div class="chips">${gruende.map((g) => `<button class="${f.grund === g ? "an" : ""}" data-a="chip" data-f="grund" data-v="${esc(g)}">${esc(g)}</button>`).join("")}</div>`)}
-${feld("", eingabe("grund", f.grund, { ph: "oder eigener Grund" }))}
+${tx ? `${feld("Grund", `<div class="chips">${gruende.map((g) => `<button class="${f.grund === g ? "an" : ""}" data-a="chip" data-f="grund" data-v="${esc(g)}">${esc(g)}</button>`).join("")}</div>`)}
+${feld("", eingabe("grund", f.grund, { ph: "oder eigener Grund" }))}` : grundFelder(f, m)}
 ${feld("Notiz", textfeld("notiz", f.notiz))}
 ${fehlerZeile(d)}
 </div>
 ${dFuss(knopf("zurueck-ansicht", "Zurück", "", d), knopf("rek-speichern", "Speichern", "haupt", d, "mdi:content-save-outline"))}`;
+}
+
+// Frage nach dem vorzeitigen Ende: Grund (Pulldown, erweiterbar), reklamiert ja/nein, ggf. richtiges Ende
+function vorzeitigForm(d, m) {
+  const s = sensorById(m.daten, d.id) || d.e;
+  const f = d.f;
+  const tz = m.tz;
+  const r = s.reklamation && s.reklamation.am ? s.reklamation : null;
+  const fi = s.fall_info;
+  const ab = Number((m.daten && m.daten.einstellungen && m.daten.einstellungen.vorzeitig_ab_h) ?? 12);
+  const kopf = s.frueher_h !== null && s.frueher_h !== undefined
+    ? `${esc(s.modell || "Sensor")} vom ${esc(datumText(s.gesetzt, tz))}: <b>${esc(dauerText(s.frueher_h))} früher</b> beendet als geplant (${esc(tagZeit(s.ende, tz, m.heute))}) – gehalten: ${esc(gehaltenText(s.gehalten_h, s.soll_h))}.`
+    : `${esc(s.modell || "Sensor")} vom ${esc(datumText(s.gesetzt, tz))} wurde vor dem geplanten Ende beendet.`;
+  let rek;
+  if (r) {
+    rek = wert("Reklamiert", `ja, am ${esc(datumText(r.am, tz))}`, fi ? esc(fallText(fi, tz)) : "Reklamation im Sensor ändern oder entfernen");
+  } else {
+    rek = feld("Reklamiert?", chips("reklamiert", ["ja", "nein"], f.reklamiert, { ja: "Ja", nein: "Nein" }), "Bei Dexcom gemeldet (Webportal oder Telefon)?");
+    if (f.reklamiert === "ja") {
+      rek += feld("Reklamiert am", eingabe("am", f.am, { type: "date", cls: "mittel2" }))
+        + feld("Fallnummer", eingabe("fall", f.fall, { ph: "z. B. 260101-000123 (optional)" }), "Kommt per Mail und wird sonst automatisch zugeordnet – danach wird auf das Ersatzpaket geachtet");
+    } else if (f.reklamiert === "nein") {
+      rek += `<div class="info klein">${icon("mdi:information-outline")}<span>Dexcom ersetzt Sensoren, die vor dem Ende ausfallen: dexcom.com/DETechSupport oder <a href="tel:${TEL_TECHNIK}">${TEL_TECHNIK.replace(/^0800(\d{3})(\d{4})$/, "0800 $1 $2")}</a>. Später doch reklamiert? Im Sensor unter „Reklamiert …“ eintragen.</span></div>`;
+    }
+  }
+  return `${dKopf("Sensor vorzeitig beendet", d)}
+<div class="inhalt">
+${d.hinweis ? `<div class="info klein">${icon("mdi:check-circle-outline")}<span>${esc(d.hinweis)}</span></div>` : ""}
+<div class="frage">${icon("mdi:timer-alert-outline")}<span>${kopf}</span></div>
+${grundFelder(f, m)}
+${rek}
+${feld("Beendet am", eingabe("beendet", f.beendet, { type: "datetime-local", cls: "mittel2" }), s.entfernt_manuell ? "von Hand eingetragen" : "laut nächstem Sensor – ändern, wenn er früher ausgefallen ist")}
+<p class="leise">Gefragt wird, wenn ein Sensor mehr als ${esc(String(ab).replace(".", ","))}${NB}h vor dem geplanten Ende beendet wurde (Einstellungen → Vorzeitiges Ende).</p>
+${fehlerZeile(d)}
+</div>
+${dFuss(knopf(d.direkt ? "zu" : "zurueck-ansicht", d.direkt ? "Später" : "Zurück", "", d), knopf("vorzeitig-speichern", "Speichern", "haupt", d, "mdi:content-save-outline"))}`;
 }
 
 function loeschFrage(d, text, zurueck, ja) {
@@ -1151,6 +1260,10 @@ ${feld("Transmitter je Quartal", eingabe("transmitter_je_lieferung", f.transmitt
 <div class="abschnitt">Transmitter (G6)</div>
 ${feld("Laufzeit", eingabe("transmitter_tage", f.transmitter_tage, { type: "number", mode: "numeric", cls: "schmal", min: 30, max: 200 }), "Tage ab der ersten Kopplung (Dexcom: bis zu 90)")}
 ${feld("Erinnerung", eingabe("transmitter_vorlauf_tage", f.transmitter_vorlauf_tage, { type: "number", mode: "numeric", cls: "schmal", min: 0, max: 60 }), "Tage vor dem Sensorwechsel, an dem ein neuer Transmitter fällig ist")}
+<div class="abschnitt">Vorzeitiges Ende</div>
+${feld("Nachfragen ab", eingabe("vorzeitig_ab_h", f.vorzeitig_ab_h, { type: "number", mode: "decimal", cls: "schmal", min: 0, max: 96, step: "1" }), "Stunden vor dem geplanten Ende – wer früher wechselt, wird nach dem Grund gefragt und ob reklamiert wurde; ein Wechsel kurz vorher gilt als normal")}
+<div class="zeile oben"><label>Gründe</label><div class="gliste">${(f.gruende || []).map((g, i) => `<span class="gchip">${esc(g)}<button class="x" data-a="grund-weg" data-v="${i}" title="Entfernen" aria-label="${esc(g)} entfernen"${d.busy ? " disabled" : ""}>×</button></span>`).join("") || `<span class="leise">keine – beim Beantworten „+ Neuer Grund …“ wählen</span>`}</div></div>
+${feld("", eingabe("grund_neu", f.grund_neu, { ph: "Neuer Grund" }) + knopf("grund-dazu", "Hinzufügen", "", d, "mdi:plus"), "Schon gespeicherte Sensoren behalten ihren Grund, auch wenn er hier entfernt wird")}
 <div class="abschnitt">Laufzeit je Modell</div>
 <table class="lz"><tr><th></th><th>Tage</th><th>Nachlauf (h)</th></tr>${modelle.map((mo) => `<tr><td>${esc(mo)}</td><td>${eingabe("lz_" + mo + "_tage", f["lz_" + mo + "_tage"], { type: "number", mode: "decimal", cls: "schmal", min: 1, max: 30, step: "0.5" })}</td><td>${eingabe("lz_" + mo + "_nach", f["lz_" + mo + "_nach"], { type: "number", mode: "numeric", cls: "schmal", min: 0, max: 48 })}</td></tr>`).join("")}</table>
 <div class="abschnitt">Benachrichtigungen</div>
@@ -1177,6 +1290,7 @@ export function dialogHtml(d, m) {
   if (d.art === "sensor") {
     if (d.schritt === "form") return sensorForm(d, m);
     if (d.schritt === "reklamation") return reklamationForm(d, m);
+    if (d.schritt === "vorzeitig") return vorzeitigForm(d, m);
     if (d.schritt === "loeschen") return loeschFrage(d, "Diesen Sensor-Eintrag in den Papierkorb legen? Er zählt dann nicht mehr gegen den Bestand.", "zurueck-ansicht", "sensor-del");
     return sensorAnsicht(d, m);
   }
@@ -1255,6 +1369,11 @@ ha-card { padding: 10px 12px 10px; }
 .hinweis { display: flex; align-items: center; gap: 8px; font-size: .85em; border-radius: 8px; padding: 7px 10px; margin: 4px 0; background: rgba(127,127,127,.09); color: var(--primary-text-color); line-height: 1.35; }
 .hinweis ha-icon { --mdc-icon-size: 18px; flex: none; }
 .hinweis.warn { background: rgba(250,178,25,.16); }
+.hinweis.frage { background: rgba(250,178,25,.26); cursor: pointer; }
+.hinweis.frage > span { flex: 1; }
+.hinweis.frage:focus-visible, .badge[role=button]:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+.badge[role=button] { cursor: pointer; }
+.badge.grund { display: inline-block; max-width: 15em; overflow: hidden; text-overflow: ellipsis; }
 .tabs { display: flex; border: 1px solid var(--divider-color); border-radius: 18px; overflow: hidden; margin: 8px 0 4px; }
 .tabs button { flex: 1; border: 0; background: none; color: var(--primary-text-color); padding: 8px 2px; font: inherit; font-size: .9em; cursor: pointer; min-width: 0; }
 .tabs button.an { background: var(--primary-color); color: var(--text-primary-color, #fff); }
@@ -1360,6 +1479,14 @@ details.verlauf summary { cursor: pointer; color: var(--secondary-text-color); f
 table.lz { border-collapse: collapse; margin: 4px 0; }
 table.lz th { font-weight: 500; font-size: .82em; color: var(--secondary-text-color); text-align: left; padding: 2px 6px; }
 table.lz td { padding: 3px 6px; }
+.zeile.oben { align-items: flex-start; }
+.zeile.oben > label { padding-top: 6px; }
+.leise { font-size: .82em; color: var(--secondary-text-color); line-height: 1.4; margin: 12px 0 4px; }
+.gliste { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; flex: 1; min-width: 0; }
+.gchip { display: inline-flex; align-items: center; gap: 2px; padding: 2px 2px 2px 10px; border-radius: 14px; border: 1px solid var(--divider-color, rgba(127,127,127,.3)); font-size: .9em; }
+.gchip .x { border: 0; background: none; color: var(--secondary-text-color); padding: 0 7px; font: inherit; font-size: 1.25em; line-height: 1.2; cursor: pointer; border-radius: 50%; }
+.gchip .x:hover { color: var(--error-color, #db4437); }
+.gchip .x[disabled] { opacity: .4; cursor: default; }
 .inv { display: flex; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
 .inv label { display: flex; flex-direction: column; gap: 3px; font-size: .85em; color: var(--secondary-text-color); }
 .link { border: 0; background: none; color: var(--primary-color); font: inherit; padding: 0; cursor: pointer; text-decoration: underline; }
@@ -1450,6 +1577,11 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
         if (document.visibilityState === "visible" && this._hass && this._daten) this._laden();
       };
       document.addEventListener("visibilitychange", this._sichtbar);
+      // Antippen einer Benachrichtigung, während HA schon offen ist: HA navigiert ohne neu zu laden
+      if (!this._ort) {
+        this._ort = () => setTimeout(() => this._linkPruefen(), 50);
+        window.addEventListener("location-changed", this._ort);
+      }
       clearInterval(this._uhr);
       this._uhr = setInterval(() => {
         if (this._daten && !this._dlg) this._render();
@@ -1462,6 +1594,10 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
       clearTimeout(this._meldungTimer);
       clearInterval(this._uhr);
       if (this._sichtbar) document.removeEventListener("visibilitychange", this._sichtbar);
+      if (this._ort) {
+        window.removeEventListener("location-changed", this._ort);
+        this._ort = null;
+      }
       this._dialogZu();
       if (this._fotoInput) {
         this._fotoInput.remove();
@@ -1513,6 +1649,7 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
       this._laedt = false;
       this._render();
       if (this._dlg && !this._dlg.busy && ["sensor", "lieferung", "fall", "naechste", "rezept", "transmitter"].includes(this._dlg.art) && this._dlg.schritt === "ansicht") this._dialogRender(false);
+      this._linkPruefen();
     }
 
     _tz() {
@@ -1579,6 +1716,90 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
       } else if (a === "naechste") this._dialogOeffnen({ art: "naechste", schritt: "ansicht", f: {} });
       else if (a === "rezept") this._dialogOeffnen({ art: "rezept", schritt: "ansicht", f: {} });
       else if (a === "transmitter") this._dialogTransmitter("");
+      else if (a === "vorzeitig-frage") this._dialogVorzeitig(id, {});
+    }
+
+    // ---- Vorzeitiges Ende ----
+
+    _vorzeitigFelder(s) {
+      const tz = this._tz();
+      const vz = s.vorzeitig || {};
+      const r = s.reklamation || {};
+      return {
+        grund: vz.grund || (r.am ? r.grund || "" : ""), grund_neu: "",
+        reklamiert: r.am ? "ja" : vz.reklamiert === false ? "nein" : vz.reklamiert === true ? "ja" : "",
+        am: heuteIn(tz), fall: "", beendet: s.entfernt_eff ? alsEingabe(s.entfernt_eff, tz) : "",
+      };
+    }
+
+    // Frage öffnen – aus der Sensor-Ansicht (Zurück führt dorthin) oder direkt (Hinweis, Benachrichtigung, nach dem Eintragen)
+    _dialogVorzeitig(sid, extra) {
+      const s = sensorById(this._daten, sid);
+      if (!s) return;
+      const f = this._vorzeitigFelder(s);
+      const d = this._dlg;
+      if (d && d.art === "sensor" && d.id === s.id && d.schritt === "ansicht" && !(extra && extra.direkt)) {
+        Object.assign(d, { schritt: "vorzeitig", fehler: "", f, beendetAlt: f.beendet, direkt: false, hinweis: "" });
+        this._dialogRender(true);
+        return;
+      }
+      this._dialogOeffnen({ art: "sensor", id: s.id, e: s, schritt: "vorzeitig", f, beendetAlt: f.beendet, direkt: true, hinweis: "", ...(extra || {}) });
+    }
+
+    // Nach dem Speichern eines Sensors: endete dieser oder der Sensor davor vorzeitig und ist der Grund offen?
+    _offeneFrageNach(id) {
+      const liste = (this._daten && this._daten.sensoren) || [];
+      const i = liste.findIndex((x) => x.id === id);
+      if (i < 0) return null;
+      if (liste[i].frage_offen) return liste[i];
+      const vor = liste[i + 1];
+      return vor && vor.frage_offen ? vor : null;
+    }
+
+    // Link aus der Benachrichtigung (…?dexcom_frage=<Sensor-ID>): Frage öffnen und den Zusatz aus der Adresse nehmen
+    _linkPruefen() {
+      if (!this._daten || this._dlg || typeof window === "undefined") return;
+      let sid = "";
+      try {
+        sid = new URLSearchParams(window.location.search).get("dexcom_frage") || "";
+      } catch (e) {
+        return;
+      }
+      if (!sid) return;
+      try {
+        const u = new URL(window.location.href);
+        u.searchParams.delete("dexcom_frage");
+        window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
+      } catch (e) {
+        // Adresse bleibt – egal
+      }
+      const s = sensorById(this._daten, sid);
+      if (!s) return;
+      if (s.status === "vorzeitig") this._dialogVorzeitig(s.id, {});
+      else this._dialogSensor(s);
+    }
+
+    async _vorzeitigSpeichern() {
+      const d = this._dlg;
+      const f = d.f;
+      const s = sensorById(this._daten, d.id) || d.e;
+      const neuerGrund = f.grund === NEU_GRUND;
+      const grund = String(neuerGrund ? f.grund_neu || "" : f.grund || "").trim().replace(/\s+/g, " ");
+      if (!grund) return this._dlgFehler(neuerGrund ? "Bitte den neuen Grund eintragen." : "Bitte einen Grund auswählen – oder „+ Neuer Grund …“.");
+      const reklamiert = !!(s.reklamation && s.reklamation.am);
+      if (!reklamiert && !["ja", "nein"].includes(f.reklamiert)) return this._dlgFehler("Bitte angeben, ob der Sensor reklamiert wurde.");
+      const daten = { sensor_id: d.id, grund };
+      if (neuerGrund) daten.merken = true;
+      if (!reklamiert) {
+        daten.reklamiert = f.reklamiert === "ja";
+        if (daten.reklamiert) {
+          if (f.am) daten.am = f.am;
+          if (String(f.fall || "").trim()) daten.fall = String(f.fall).trim();
+        }
+      }
+      if (f.beendet && f.beendet !== d.beendetAlt) daten.entfernt = eingabeZuText(f.beendet);
+      const meldung = daten.reklamiert ? "Gespeichert – Reklamation angelegt, ich achte auf das Ersatzpaket." : "Grund gespeichert.";
+      return this._ausfuehren("dexcom_vorzeitig", daten, meldung, !d.direkt);
     }
 
     _txFelder(x) {
@@ -1712,6 +1933,7 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
         transmitter_tage: String(e.transmitter_tage ?? 90), transmitter_je_lieferung: String(e.transmitter_je_lieferung ?? 1),
         transmitter_vorlauf_tage: String(e.transmitter_vorlauf_tage ?? 7),
         inv_tx: (this._daten.transmitter || {}).bestand ? String(this._daten.transmitter.bestand.anzahl) : "",
+        vorzeitig_ab_h: String(e.vorzeitig_ab_h ?? 12), gruende: gruendeListe(this._daten), grund_neu: "",
       };
       for (const [k] of MELDEN) f["m_" + k] = !!(e.melden || {})[k];
       for (const mo of this._daten.modelle || []) {
@@ -1810,16 +2032,34 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
         case "reklamieren": {
           const s = objektById(this._daten, d.id) || d.e;
           const tz = this._tz();
-          return neu("reklamation", { f: { am: heuteIn(tz), ausfall_am: s.entfernt_eff && s.status !== "laeuft" ? alsEingabe(s.entfernt_eff, tz) : jetztEingabe(tz), fall: "", grund: "", notiz: "" } });
+          return neu("reklamation", { f: { am: heuteIn(tz), ausfall_am: s.entfernt_eff && s.status !== "laeuft" ? alsEingabe(s.entfernt_eff, tz) : jetztEingabe(tz), fall: "", grund: (s.vorzeitig && s.vorzeitig.grund) || "", grund_neu: "", notiz: "" } });
         }
         case "rek-aendern": {
           const s = objektById(this._daten, d.id) || d.e;
           const r = s.reklamation || {};
           const tz = this._tz();
-          return neu("reklamation", { f: { am: r.am ? alsEingabe(r.am, tz).slice(0, 10) : heuteIn(tz), ausfall_am: r.ausfall_am ? alsEingabe(r.ausfall_am, tz) : "", fall: r.fall || "", grund: r.grund || "", notiz: r.notiz || "" } });
+          return neu("reklamation", { f: { am: r.am ? alsEingabe(r.am, tz).slice(0, 10) : heuteIn(tz), ausfall_am: r.ausfall_am ? alsEingabe(r.ausfall_am, tz) : "", fall: r.fall || "", grund: r.grund || "", grund_neu: "", notiz: r.notiz || "" } });
         }
         case "rek-speichern":
           return this._rekSpeichern();
+        case "vorzeitig":
+          return this._dialogVorzeitig(d.id, {});
+        case "vorzeitig-speichern":
+          return this._vorzeitigSpeichern();
+        case "grund-weg": {
+          const i = Number(el.dataset.v);
+          if (Array.isArray(d.f.gruende) && i >= 0 && i < d.f.gruende.length) d.f.gruende.splice(i, 1);
+          return this._dialogRender(false);
+        }
+        case "grund-dazu": {
+          const g = String(d.f.grund_neu || "").trim().replace(/\s+/g, " ");
+          if (!g) return this._dlgFehler("Bitte zuerst den neuen Grund eintragen.");
+          if (!Array.isArray(d.f.gruende)) d.f.gruende = [];
+          if (!d.f.gruende.some((x) => x.toLowerCase() === g.toLowerCase())) d.f.gruende.push(g);
+          d.f.grund_neu = "";
+          d.fehler = "";
+          return this._dialogRender(false);
+        }
         case "rek-ersatz":
           return this._ausfuehren("dexcom_reklamation", { sensor_id: d.id, aktion: "ersatz_erhalten" }, "Ersatz als erhalten vermerkt.", true);
         case "rek-ersatz-offen":
@@ -2241,6 +2481,14 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
         await this._laden();
         const s = sensorById(this._daten, r.id);
         if (d.foto && d.foto.url) URL.revokeObjectURL(d.foto.url);
+        // Endete dadurch ein Sensor vorzeitig (meist der vorige), gleich nach dem Grund fragen
+        const frage = this._offeneFrageNach(r.id);
+        if (frage) {
+          this._dlg = null;
+          this._dialogVorzeitig(frage.id, { direkt: true, hinweis: frage.id === r.id ? text : `${text} Jetzt noch zum vorigen Sensor:` });
+          this._melden(text);
+          return undefined;
+        }
         if (s) {
           this._dlg = { art: "sensor", id: s.id, e: s, schritt: "ansicht", busy: false, fehler: "", f: this._sensorFelder(s) };
           this._dialogRender(true);
@@ -2256,7 +2504,11 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
       const d = this._dlg;
       const f = d.f;
       if (!f.am) return this._dlgFehler("Bitte das Datum der Reklamation angeben.");
-      const daten = { sensor_id: d.id, aktion: "setzen", am: f.am, fall: f.fall.trim(), grund: f.grund.trim(), notiz: f.notiz };
+      const neuerGrund = d.art !== "transmitter" && f.grund === NEU_GRUND;
+      const grund = String(neuerGrund ? f.grund_neu || "" : f.grund || "").trim().replace(/\s+/g, " ");
+      if (neuerGrund && !grund) return this._dlgFehler("Bitte den neuen Grund eintragen.");
+      const daten = { sensor_id: d.id, aktion: "setzen", am: f.am, fall: f.fall.trim(), grund, notiz: f.notiz };
+      if (neuerGrund) daten.grund_merken = true;
       if (f.ausfall_am) daten.ausfall_am = eingabeZuText(f.ausfall_am);
       return this._ausfuehren("dexcom_reklamation", daten, "Reklamation gespeichert – ich achte auf das Ersatzpaket.", true);
     }
@@ -2368,11 +2620,15 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
       for (const mo of this._daten.modelle || []) laufzeit[mo] = { tage: f["lz_" + mo + "_tage"], nachlauf_h: f["lz_" + mo + "_nach"] };
       const melden = {};
       for (const [k] of MELDEN) melden[k] = !!f["m_" + k];
+      // eingetippt, aber nicht „Hinzufügen“ gedrückt: trotzdem übernehmen
+      const gruende = Array.isArray(f.gruende) ? f.gruende.slice() : [];
+      const offen = String(f.grund_neu || "").trim().replace(/\s+/g, " ");
+      if (offen && !gruende.some((x) => x.toLowerCase() === offen.toLowerCase())) gruende.push(offen);
       const e = {
         laufzeit, melden, modell_lieferung: f.modell_lieferung, quartal_anzahl: f.quartal_anzahl, wechsel_vorlauf_h: f.wechsel_vorlauf_h,
         ersatz_tage: f.ersatz_tage, rezept_vorlauf_tage: f.rezept_vorlauf_tage, knapp_tage: f.knapp_tage, notify: f.notify, erkennung: !!f.erkennung,
         foto_tage: f.foto_tage, transmitter_tage: f.transmitter_tage, transmitter_je_lieferung: f.transmitter_je_lieferung,
-        transmitter_vorlauf_tage: f.transmitter_vorlauf_tage,
+        transmitter_vorlauf_tage: f.transmitter_vorlauf_tage, vorzeitig_ab_h: f.vorzeitig_ab_h, vorzeitig_gruende: gruende,
       };
       return this._ausfuehren("dexcom_einstellungen", { einstellungen: e }, "Einstellungen gespeichert.");
     }

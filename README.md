@@ -33,10 +33,15 @@ mail recognition is tuned to German Dexcom, Dexcom webshop and DHL mails.*
 - **Reklamationen:** Sensor oder Transmitter als reklamiert markieren, Support-Fälle aus den Mails
   (Fallnummer, Antwort „Ersatz verschickt“) zuordnen und überwachen, bis der Ersatz da ist. Ein Ersatzpaket
   für einen Transmitter zählt als Transmitter.
+- **Vorzeitig beendete Sensoren:** Wird ein Sensor mehr als 12 Stunden (einstellbar) vor dem geplanten Ende
+  ersetzt oder entfernt, zeigt die Liste, wie viel früher er endete, und die Karte fragt nach dem Grund – aus
+  einer Auswahlliste, die du selbst erweitern kannst („+ Neuer Grund …“, in den Einstellungen änderbar) – und
+  ob er reklamiert wurde („Ja“ legt die Reklamation an). Gefragt wird gleich nach dem Eintragen des nächsten
+  Sensors, über einen Hinweis oben in der Karte und per Benachrichtigung, die die Frage direkt öffnet.
 - **Benachrichtigungen** aufs Handy (Home-Assistant-App): Sensorwechsel fällig (mit Hinweis, wenn auch der
-  Transmitter dran ist), neuer Sensor bzw. Transmitter erkannt, Transmitter wechseln bzw. keiner mehr im Vorrat,
-  Lieferung überfällig bzw. Bestand knapp, Ersatz fehlt, Folgerezept fällig – mit Ruhezeit in der Nacht.
-  Antippen öffnet die Übersicht.
+  Transmitter dran ist), neuer Sensor bzw. Transmitter erkannt, Sensor vorzeitig beendet (öffnet die Frage nach
+  dem Grund), Transmitter wechseln bzw. keiner mehr im Vorrat, Lieferung überfällig bzw. Bestand knapp, Ersatz
+  fehlt, Folgerezept fällig – mit Ruhezeit in der Nacht. Antippen öffnet die Übersicht.
 - **Alles korrigierbar:** Sensoren (alle Etikett-Daten, gesetzt, entfernt), Lieferungen (Art, Anzahl, Modell, Versand,
   Versorgungszeitraum, Sendungsnummer, Zustellung), die angekündigte Lieferung („ist angekommen“, eigene Frist,
   ausblenden), die Antwort von Dexcom zu einem Fall, der Folgerezept-Termin, Transmitter und der Bestand (Inventur).
@@ -128,6 +133,7 @@ actions:
 | `dexcom_bestand.sensor` | Sensor eintragen (ohne `id`) oder ändern (mit `id`) |
 | `dexcom_bestand.foto` | Etikett-Foto hochladen, holen oder löschen |
 | `dexcom_bestand.reklamation` | Sensor oder Transmitter reklamieren, Ersatz erhalten, abschließen, aufheben |
+| `dexcom_bestand.vorzeitig` | Grund für das vorzeitige Ende eines Sensors und ob er reklamiert wurde (ja legt die Reklamation an) |
 | `dexcom_bestand.fall` | Support-Fall aus den Mails einem Sensor oder Transmitter zuordnen, Antwort korrigieren, abschließen |
 | `dexcom_bestand.lieferung` | Lieferung korrigieren oder von Hand eintragen; angekündigte Lieferung ausblenden oder Frist ändern |
 | `dexcom_bestand.loeschen` | Sensor in den Papierkorb (oder zurück) |

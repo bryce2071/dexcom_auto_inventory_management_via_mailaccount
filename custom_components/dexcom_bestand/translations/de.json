@@ -239,6 +239,48 @@
         "notiz": {
           "name": "Notiz",
           "description": "Freitext."
+        },
+        "grund_merken": {
+          "name": "Grund merken",
+          "description": "Einen neuen Grund in die Auswahlliste „vorzeitiges Ende“ aufnehmen (nur Sensoren)."
+        }
+      }
+    },
+    "vorzeitig": {
+      "name": "Vorzeitiges Ende",
+      "description": "Grund angeben, warum ein Sensor vor dem geplanten Ende ersetzt bzw. entfernt wurde, und ob er reklamiert wurde (ja legt die Reklamation an).",
+      "fields": {
+        "sensor_id": {
+          "name": "Sensor",
+          "description": "ID des Sensors (s…)."
+        },
+        "aktion": {
+          "name": "Aktion",
+          "description": "speichern (Standard) oder zuruecksetzen (Antwort löschen)."
+        },
+        "grund": {
+          "name": "Grund",
+          "description": "Z. B. Pflaster gelöst, Sensorfehler, Signalverlust."
+        },
+        "reklamiert": {
+          "name": "Reklamiert",
+          "description": "Ob der Sensor bei Dexcom reklamiert wurde – Pflicht, solange keine Reklamation eingetragen ist."
+        },
+        "am": {
+          "name": "Reklamiert am",
+          "description": "Nur bei reklamiert: Datum der Reklamation (Standard jetzt)."
+        },
+        "fall": {
+          "name": "Fallnummer",
+          "description": "Nur bei reklamiert: Fall-Referenznummer von Dexcom (optional, kommt sonst per Mail)."
+        },
+        "entfernt": {
+          "name": "Beendet am",
+          "description": "Wann der Sensor wirklich entfernt wurde bzw. ausgefallen ist (optional, sonst gilt der nächste Sensor)."
+        },
+        "merken": {
+          "name": "Grund merken",
+          "description": "Einen neuen Grund in die Auswahlliste aufnehmen."
         }
       }
     },

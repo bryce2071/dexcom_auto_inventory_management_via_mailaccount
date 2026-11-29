@@ -9,8 +9,8 @@ Aufbau
 - Sensorwechsel: optional über den Sensorende-Sensor einer CGM-Integration (z. B. Sugar Sense).
 - Anzeige: sensor.dexcom_bestand, sensor.dexcom_sensor_ende, sensor.dexcom_lieferung.
 - Karte: custom:dexcom-karte (wird automatisch geladen), optional eigener Eintrag in der Seitenleiste.
-- Dienste: dexcom_bestand.liste, sensor, foto, reklamation, fall, lieferung, loeschen, inventur,
-  rezept, einstellungen, gmail, pruefen, test_push, mails.
+- Dienste: dexcom_bestand.liste, sensor, foto, reklamation, vorzeitig, fall, lieferung, loeschen, inventur,
+  transmitter, rezept, einstellungen, gmail, pruefen, test_push, mails.
 """
 
 from __future__ import annotations

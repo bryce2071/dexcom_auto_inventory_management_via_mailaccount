@@ -228,6 +228,48 @@
         "notiz": {
           "name": "Notiz",
           "description": "Freitext."
+        },
+        "grund_merken": {
+          "name": "Remember reason",
+          "description": "Add a new reason to the early-end reason list (sensors only)."
+        }
+      }
+    },
+    "vorzeitig": {
+      "name": "Early sensor end",
+      "description": "Record why a sensor was replaced or removed before its planned end, and whether it was reported to Dexcom (yes creates the complaint).",
+      "fields": {
+        "sensor_id": {
+          "name": "Sensor",
+          "description": "Sensor ID (s…)."
+        },
+        "aktion": {
+          "name": "Action",
+          "description": "speichern (save, default) or zuruecksetzen (clear the answer)."
+        },
+        "grund": {
+          "name": "Reason",
+          "description": "E.g. adhesive came off, sensor error, signal loss."
+        },
+        "reklamiert": {
+          "name": "Reported",
+          "description": "Whether the sensor was reported to Dexcom – required unless a complaint is already recorded."
+        },
+        "am": {
+          "name": "Reported on",
+          "description": "Only when reported: date of the complaint (default now)."
+        },
+        "fall": {
+          "name": "Case number",
+          "description": "Only when reported: Dexcom case reference (optional, otherwise read from the mail)."
+        },
+        "entfernt": {
+          "name": "Ended at",
+          "description": "When the sensor was actually removed or failed (optional, otherwise the next sensor counts)."
+        },
+        "merken": {
+          "name": "Remember reason",
+          "description": "Add a new reason to the reason list."
         }
       }
     },

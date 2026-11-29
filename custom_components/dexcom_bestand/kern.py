@@ -310,7 +310,11 @@ class DexcomKern:
 
     # ------------------------------------------------------------------ Benachrichtigungen
 
-    async def _async_push(self, titel: str, text: str, tag: str) -> bool:
+    def _frage_link(self, sensor_id: str) -> str:
+        """Seite der Benachrichtigungen mit der Frage nach dem Grund (die Karte öffnet sie dann gleich)."""
+        return self.link + ("&" if "?" in self.link else "?") + "dexcom_frage=" + sensor_id
+
+    async def _async_push(self, titel: str, text: str, tag: str, link: str | None = None, knopf: str | None = None) -> bool:
         dienst = str(self.daten["einstellungen"].get("notify") or "").replace("notify.", "").strip()
         if not dienst:
             return False
@@ -319,8 +323,11 @@ class DexcomKern:
             return False
         daten: dict[str, Any] = {"title": titel, "message": text}
         if dienst.startswith("mobile_app_"):
-            daten["data"] = {"clickAction": self.link, "url": self.link, "tag": tag, "group": "dexcom", "channel": "Dexcom",
+            ziel = link or self.link
+            daten["data"] = {"clickAction": ziel, "url": ziel, "tag": tag, "group": "dexcom", "channel": "Dexcom",
                              "notification_icon": "mdi:needle"}
+            if knopf:
+                daten["data"]["actions"] = [{"action": "URI", "title": knopf, "uri": ziel}]
         try:
             await self.hass.services.async_call("notify", dienst, daten, blocking=True)
             return True
@@ -352,7 +359,9 @@ class DexcomKern:
             if probelauf or not faellig:
                 return faellig
             for m in faellig:
-                if await self._async_push(m["titel"], m["text"], m["tag"]):
+                frage = m.get("frage")
+                link = self._frage_link(frage) if frage else None
+                if await self._async_push(m["titel"], m["text"], m["tag"], link, "Grund angeben" if frage else None):
                     self._gemeldet(m, jetzt)
                     _LOGGER.info("Dexcom: Meldung „%s“ gesendet", m["titel"])
             await self.async_speichern()
@@ -481,18 +490,27 @@ class DexcomKern:
             return None
         await self.async_geaendert()
         _LOGGER.info("Dexcom: Sitzung %s (%s)", erg["aktion"], erg["id"])
-        if erg["aktion"] == "neu" and d["einstellungen"]["melden"].get("neu_erkannt"):
-            best = self._auswerten(jetzt)["bestand"]
+        melden = d["einstellungen"]["melden"]
+        if erg["aktion"] == "neu" and melden.get("neu_erkannt"):
+            a2 = self._auswerten(jetzt)
+            best = a2["bestand"]
             text = "Neuer " + erg["modell"] + "-Sensor erkannt (Start " + L._zeit(erg["start"], tz).strftime("%d.%m. %H:%M") + "). "
             if best is not None:
                 text += "Bestand jetzt " + L._sensoren_txt(best["gesamt"]) + ". "
-            if vorher and vorher.get("gehalten_h") is None and vorher.get("start"):
-                gh = (L._zeit(erg["start"], tz) - L._zeit(vorher["start"], tz)).total_seconds() / 3600.0
-                if gh < vorher.get("soll_h", 240) - 12:
-                    text += "Der vorige Sensor hat nur " + L._tage_txt(gh) + " gehalten – in der Karte als reklamiert markieren. "
+            # Wurde der vorige Sensor vorzeitig beendet, fragt diese Meldung gleich nach dem Grund
+            frage = None
+            if vorher and melden.get("vorzeitig"):
+                vs = next((x for x in a2["sensoren"] if x["id"] == vorher["id"]), None)
+                if vs and vs.get("frage_offen"):
+                    frage = vs["id"]
+                    text += ("Der vorige Sensor wurde " + L._dauer_txt(vs.get("frueher_h")) + " vor Ablauf beendet – "
+                             "bitte Grund angeben und ob er reklamiert wurde (Antippen). ")
             text += "Etikett-Foto in der Dexcom-Karte aufnehmen, dann werden LOT usw. eingetragen."
             m = {"key": "neu:" + erg["id"], "art": "neu_erkannt", "titel": "Dexcom: neuer Sensor", "text": text}
-            if await self._async_push(m["titel"], m["text"], "dexcom-neu"):
+            if frage:
+                m["auch"] = ["vorzeitig:" + frage]
+            link = self._frage_link(frage) if frage else None
+            if await self._async_push(m["titel"], m["text"], "dexcom-neu", link, "Grund angeben" if frage else None):
                 self._gemeldet(m, jetzt)
                 await self.async_speichern()
         return erg
@@ -671,8 +689,17 @@ class DexcomKern:
         for k in ("fall", "grund", "notiz"):
             if p.get(k) is not None:
                 werte[k] = p[k]
+        werte["grund_merken"] = L._ja_nein(p.get("grund_merken")) is True
         erg = L._reklamation_aktion(self.daten, str(p.get("sensor_id") or ""), str(p.get("aktion") or "setzen"), werte,
                                     dt_util.now(), self._tz())
+        if erg.get("ok"):
+            await self.async_geaendert()
+        return erg
+
+    async def _dienst_vorzeitig(self, p: dict) -> dict:
+        """Grund für das vorzeitige Ende eines Sensors und ob er reklamiert wurde."""
+        werte = {k: p.get(k) for k in ("sensor_id", "aktion", "grund", "reklamiert", "am", "fall", "entfernt", "merken")}
+        erg = L._vorzeitig_aktion(self.daten, werte, dt_util.now(), self._tz())
         if erg.get("ok"):
             await self.async_geaendert()
         return erg
