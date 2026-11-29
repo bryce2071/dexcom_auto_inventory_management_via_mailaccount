@@ -7,7 +7,8 @@
  * - Oben: aktueller Sensor (Modell, Tag x von 10, Restzeit, Ende), Kacheln Bestand / Lieferung /
  *   Reklamationen / Folgerezept, Hinweise
  * - Sensoren: jeder gesetzte Sensor mit LOT und Laufzeit; antippen = Details, Reklamieren, Ersatz erhalten,
- *   Bearbeiten, Löschen. „Neuer Sensor“ öffnet die Kamera: der GS1-Data-Matrix-Code auf dem Etikett wird
+ *   Bearbeiten, Löschen. „Neuer Sensor“ öffnet die Kamera („Aus Galerie“ nimmt ein schon gemachtes Foto):
+ *   der GS1-Data-Matrix-Code auf dem Etikett wird
  *   im Gerät gelesen (BarcodeDetector über https, sonst eigener Leser dexcom-dm.js) und füllt GTIN, REF/PN,
  *   LOT, Herstell- und Verfallsdatum, ggf. SN; das Foto wird in HA gespeichert (Dienst „foto“) und nach
  *   7 Tagen gelöscht
@@ -24,7 +25,7 @@
  *   titel: ""
  *   tab: sensoren | lieferungen | reklamationen
  */
-const DXK_VERSION = "1.3.0";
+const DXK_VERSION = "1.3.1";
 const WT = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
 const NB = " ";
 const TABS = [
@@ -650,7 +651,7 @@ function sensorZeile(s, m) {
 
 function sensorenHtml(m) {
   const liste = m.daten.sensoren || [];
-  const kopf = `<div class="leiste"><button class="knopf" data-a="foto-neu">${icon("mdi:camera")}Neuer Sensor</button><button class="knopf2" data-a="sensor-neu">${icon("mdi:plus")}von Hand</button><span class="klein">Etikett-Foto füllt die Daten aus</span></div>`;
+  const kopf = `<div class="leiste"><button class="knopf" data-a="foto-neu">${icon("mdi:camera")}Neuer Sensor</button><button class="knopf2" data-a="foto-neu-galerie">${icon("mdi:image-outline")}Aus Galerie</button><button class="knopf2" data-a="sensor-neu">${icon("mdi:plus")}von Hand</button><span class="klein">Etikett-Foto füllt die Daten aus</span></div>`;
   if (!liste.length) return kopf + `<div class="leer">Noch keine Sensoren eingetragen.</div>`;
   return kopf + liste.map((s) => sensorZeile(s, m)).join("");
 }
@@ -891,21 +892,21 @@ function fotoBereich(s, d, m) {
 ${d.fotoBild ? `<img class="foto" src="${esc(d.fotoBild)}" alt="Etikett-Foto">` : ""}
 <div class="klein">Foto wird am ${esc(fotoLoeschTag(s, m))} automatisch gelöscht.</div>`;
   }
-  return `<div class="aktionen">${knopf("foto-sensor", s.lot ? "Etikett-Foto aufnehmen" : "Etikett fotografieren", s.lot ? "" : "haupt", d, "mdi:camera")}</div>`;
+  return `<div class="aktionen">${knopf("foto-sensor", s.lot ? "Etikett-Foto aufnehmen" : "Etikett fotografieren", s.lot ? "" : "haupt", d, "mdi:camera")}${knopf("foto-galerie", "Aus Galerie", "", d, "mdi:image-outline")}</div>`;
 }
 
 function fotoKopf(d) {
   const f = d.foto;
-  if (!f) return `<div class="aktionen">${knopf("foto-nochmal", "Etikett fotografieren", "haupt", d, "mdi:camera")}</div><div class="klein">Liest LOT, REF/PN, Verfall und GTIN aus dem kleinen quadratischen Code auf dem Etikett – nah ran und scharf. Öffnet sich keine Kamera, vorher ein Foto machen und hier auswählen.</div>`;
+  if (!f) return `<div class="aktionen">${knopf("foto-nochmal", "Etikett fotografieren", "haupt", d, "mdi:camera")}${knopf("foto-galerie", "Aus Galerie", "", d, "mdi:image-outline")}</div><div class="klein">Liest LOT, REF/PN, Verfall und GTIN aus dem kleinen quadratischen Code auf dem Etikett – nah ran und scharf. Ein schon gemachtes Foto über „Aus Galerie“ wählen.</div>`;
   const ic = f.status === "ok" ? "mdi:check-circle-outline" : f.status === "lesen" ? "mdi:loading" : "mdi:alert-outline";
-  return `<div class="fotozeile"><img class="vorschau" src="${esc(f.url)}" alt="Foto"><div class="fotoinfo"><div class="fotostatus ${esc(f.status)}">${icon(ic)}<span>${esc(f.text)}</span></div>${f.fehler ? `<div class="fehler">${esc(f.fehler)}</div>` : ""}${d.txVorschlag ? knopf("tx-aus-foto", "Als Transmitter eintragen", "haupt", d, "mdi:radio-tower") : ""}${knopf("foto-nochmal", "Neues Foto", "", d, "mdi:camera-retake-outline")}</div></div>`;
+  return `<div class="fotozeile"><img class="vorschau" src="${esc(f.url)}" alt="Foto"><div class="fotoinfo"><div class="fotostatus ${esc(f.status)}">${icon(ic)}<span>${esc(f.text)}</span></div>${f.fehler ? `<div class="fehler">${esc(f.fehler)}</div>` : ""}${d.txVorschlag ? knopf("tx-aus-foto", "Als Transmitter eintragen", "haupt", d, "mdi:radio-tower") : ""}${knopf("foto-nochmal", "Neues Foto", "", d, "mdi:camera-retake-outline")}${knopf("foto-galerie", "Aus Galerie", "", d, "mdi:image-outline")}</div></div>`;
 }
 
 function txFotoKopf(d) {
   const f = d.foto;
-  if (!f) return `<div class="aktionen">${knopf("tx-foto-nochmal", "Verpackung fotografieren", "haupt", d, "mdi:camera")}</div><div class="klein">Liest Seriennummer, LOT und Verfall aus den quadratischen Codes auf der Transmitter-Packung – am besten beide Codes scharf im Bild. Öffnet sich keine Kamera, vorher ein Foto machen und hier auswählen.</div>`;
+  if (!f) return `<div class="aktionen">${knopf("tx-foto-nochmal", "Verpackung fotografieren", "haupt", d, "mdi:camera")}${knopf("tx-foto-galerie", "Aus Galerie", "", d, "mdi:image-outline")}</div><div class="klein">Liest Seriennummer, LOT und Verfall aus den quadratischen Codes auf der Transmitter-Packung – am besten beide Codes scharf im Bild. Ein schon gemachtes Foto über „Aus Galerie“ wählen.</div>`;
   const ic = f.status === "ok" ? "mdi:check-circle-outline" : f.status === "lesen" ? "mdi:loading" : "mdi:alert-outline";
-  return `<div class="fotozeile"><img class="vorschau" src="${esc(f.url)}" alt="Foto"><div class="fotoinfo"><div class="fotostatus ${esc(f.status)}">${icon(ic)}<span>${esc(f.text)}</span></div>${knopf("tx-foto-nochmal", "Neues Foto", "", d, "mdi:camera-retake-outline")}</div></div>`;
+  return `<div class="fotozeile"><img class="vorschau" src="${esc(f.url)}" alt="Foto"><div class="fotoinfo"><div class="fotostatus ${esc(f.status)}">${icon(ic)}<span>${esc(f.text)}</span></div>${knopf("tx-foto-nochmal", "Neues Foto", "", d, "mdi:camera-retake-outline")}${knopf("tx-foto-galerie", "Aus Galerie", "", d, "mdi:image-outline")}</div></div>`;
 }
 
 function sensorForm(d, m) {
@@ -1076,7 +1077,7 @@ ${oben}
 ${vorrat}
 <div class="abschnitt">Alle Transmitter</div>
 ${zeilen || `<div class="klein">Noch keine eingetragen.</div>`}
-<div class="aktionen">${knopf("tx-foto-neu", "Neuer Transmitter", "", d, "mdi:camera")}${knopf("tx-neu", "von Hand", "", d, "mdi:plus")}</div>
+<div class="aktionen">${knopf("tx-foto-neu", "Neuer Transmitter", "", d, "mdi:camera")}${knopf("tx-foto-neu-galerie", "Aus Galerie", "", d, "mdi:image-outline")}${knopf("tx-neu", "von Hand", "", d, "mdi:plus")}</div>
 ${fehlerZeile(d)}
 </div>
 ${dFuss(x ? knopf("tx-loeschen", "Löschen", "rot", d) : "", (x ? knopf("tx-bearbeiten", "Bearbeiten", "", d, "mdi:pencil-outline") : "") + knopf("zu", "Schließen", "haupt", d))}`;
@@ -1701,6 +1702,7 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
       else if (a === "einstellungen") { if (d) this._dialogEinstellungen(); }
       else if (a === "gmail") this._gmail(false);
       else if (a === "foto-neu") this._fotoAufnehmen("");
+      else if (a === "foto-neu-galerie") this._fotoAufnehmen("", true);
       else if (a === "foto-sensor") this._fotoAufnehmen(id);
       else if (a === "sensor") {
         const s = sensorById(d, id);
@@ -2110,6 +2112,11 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
           return this._txKamera();
         case "tx-foto-nochmal":
           return this._txKamera();
+        case "tx-foto-galerie":
+          return this._txKamera(true);
+        case "tx-foto-neu-galerie":
+          neu("form", { neu: true, f: this._txFelder(null) });
+          return this._txKamera(true);
         case "tx-aus-foto": {
           const v = d.txVorschlag || {};
           const foto = d.foto;
@@ -2160,6 +2167,8 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
         case "foto-sensor":
         case "foto-nochmal":
           return this._fotoAufnehmen(d.id || "");
+        case "foto-galerie":
+          return this._fotoAufnehmen(d.id || "", true);
         case "foto-ansehen":
           return this._fotoAnsehen();
         case "foto-loeschen":
@@ -2247,23 +2256,25 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
       return true;
     }
 
-    _fotoAufnehmen(sensorId) {
+    // galerie = ein schon gemachtes Foto wählen statt gleich die Kamera zu öffnen
+    _fotoAufnehmen(sensorId, galerie = false) {
       if (!this._fotoDialog(sensorId)) return;
       this._fotoZiel = sensorId || "";
-      this._fotoEingabe().click();
+      this._fotoEingabe(galerie).click();
     }
 
-    _txKamera() {
+    _txKamera(galerie = false) {
       this._fotoZiel = { art: "tx" };
-      this._fotoEingabe().click();
+      this._fotoEingabe(galerie).click();
     }
 
-    _fotoEingabe() {
+    // Ein unsichtbares Datei-Feld für alle Fotos: mit „capture“ öffnet der Browser gleich die Kamera,
+    // ohne („Aus Galerie“) die Auswahl eines vorhandenen Fotos (Galerie bzw. Dateien)
+    _fotoEingabe(galerie = false) {
       if (!this._fotoInput) {
         const inp = document.createElement("input");
         inp.type = "file";
         inp.accept = "image/*";
-        inp.setAttribute("capture", "environment");
         inp.setAttribute("data-dexcom", "foto");
         inp.style.display = "none";
         inp.addEventListener("change", () => {
@@ -2277,6 +2288,8 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
         document.body.appendChild(inp);
         this._fotoInput = inp;
       }
+      if (galerie) this._fotoInput.removeAttribute("capture");
+      else this._fotoInput.setAttribute("capture", "environment");
       return this._fotoInput;
     }
 

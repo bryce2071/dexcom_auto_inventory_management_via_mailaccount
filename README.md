@@ -15,9 +15,10 @@ mail recognition is tuned to German Dexcom, Dexcom webshop and DHL mails.*
   mit „reicht bis“.
 - **Aktueller Sensor:** Tag x von 10 (bzw. 15), Restzeit, Ende inkl. Nachlaufzeit. Ein **Sensorwechsel
   wird automatisch erkannt**, wenn eine CGM-Integration das Sitzungsende liefert (z. B. Sugar Sense).
-- **Etikett-Foto:** „Neuer Sensor“ öffnet die Kamera; der Data-Matrix-Code auf dem Etikett wird im
-  Browser gelesen und füllt GTIN, REF, LOT, Herstell- und Verfallsdatum und Seriennummer aus. Das Foto
-  bleibt 7 Tage gespeichert (einstellbar) und liegt nicht öffentlich unter `www`.
+- **Etikett-Foto:** „Neuer Sensor“ öffnet die Kamera, „Aus Galerie“ nimmt ein schon gemachtes Foto; der
+  Data-Matrix-Code auf dem Etikett wird im Browser gelesen und füllt GTIN, REF, LOT, Herstell- und
+  Verfallsdatum und Seriennummer aus. Das Foto bleibt 7 Tage gespeichert (einstellbar) und liegt nicht
+  öffentlich unter `www`.
 - **Lieferungen aus den Mails:** Ankündigungen (geplanter Versand, Folgerezept), Versand mit
   Versorgungszeitraum, Webshop-Bestellungen, DHL-Status (unterwegs, kommt heute mit Zeitfenster,
   verspätet, zugestellt) und Ersatzlieferungen. Alles lässt sich korrigieren oder von Hand ergänzen.
@@ -26,7 +27,7 @@ mail recognition is tuned to German Dexcom, Dexcom webshop and DHL mails.*
   keine Sitzung mehr) und dem Sensorwechsel, bei dem ein neuer fällig ist. Liefert eine CGM-Integration das
   Transmitter-Ende (z. B. YourLoops/DBLG1), wird ein neuer Transmitter automatisch eingetragen. Hinweis, wenn
   ein gelieferter Transmitter bald aktiviert werden muss (Dexcom: innerhalb von 5 Monaten nach Versand).
-  „Neuer Transmitter“ öffnet die Kamera: die Codes auf der Verpackung (oben nur die Seriennummer, unten der
+  „Neuer Transmitter“ öffnet die Kamera (oder „Aus Galerie“): die Codes auf der Verpackung (oben nur die Seriennummer, unten der
   UDI-Code) füllen Seriennummer, LOT und Verfallsdatum aus; eine Transmitter-Packung im Sensor-Dialog wird
   erkannt und kann gleich als Transmitter eingetragen werden.
   Beim G7 steckt der Transmitter im Sensor – dann bleibt dieser Teil ausgeblendet.
