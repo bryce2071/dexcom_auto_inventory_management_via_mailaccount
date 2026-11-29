@@ -32,7 +32,9 @@ mail recognition is tuned to German Dexcom, Dexcom webshop and DHL mails.*
   erkannt und kann gleich als Transmitter eingetragen werden.
   Beim G7 steckt der Transmitter im Sensor – dann bleibt dieser Teil ausgeblendet.
 - **Reklamationen:** Sensor oder Transmitter als reklamiert markieren, Support-Fälle aus den Mails
-  (Fallnummer, Antwort „Ersatz verschickt“) zuordnen und überwachen, bis der Ersatz da ist. Ein Ersatzpaket
+  (Fallnummer, Antwort „Ersatz verschickt“) zuordnen und überwachen, bis der Ersatz da ist. Erkannt werden die
+  Mails des Onlineportals (Fallnummer wie 260101-000123) und die des globalen technischen Supports (seit 11/2026,
+  Fallnummer wie 1-01234567: „Fall erstellt“, „Fallstatus“, „Fall abgeschlossen“). Ein Ersatzpaket
   für einen Transmitter zählt als Transmitter.
 - **Vorzeitig beendete Sensoren:** Wird ein Sensor mehr als 12 Stunden (einstellbar) vor dem geplanten Ende
   ersetzt oder entfernt, zeigt die Liste, wie viel früher er endete, und die Karte fragt nach dem Grund – aus

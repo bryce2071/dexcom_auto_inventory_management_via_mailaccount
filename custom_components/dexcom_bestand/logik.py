@@ -21,6 +21,9 @@ except ImportError:  # Tests ohne Paket
 
 VERLAUF_MAX = 30
 PAPIERKORB = 20
+# Stand der Mail-Erkennung: bei jeder Änderung von _mail_lesen hochzählen – dann liest die Integration beim nächsten
+# Mail-Lauf einmal alle Mails neu, damit schon gelesene Mails mit der neuen Erkennung ausgewertet werden
+ERKENNUNG = 2
 MELDUNGEN_MAX = 40
 KUNDENSERVICE = "0800 724 6447 (Mo–Fr 8–17 Uhr)"
 
@@ -73,6 +76,14 @@ TRANSMITTER_AKTIVIEREN_MONATE = 5  # Dexcom: G6-Transmitter innerhalb von 5 Mona
 _WT = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 _ST_LIEF = {"unterwegs": "unterwegs", "heute": "heute", "gleich": "heute", "verzoegert": "verzoegert",
             "abholbereit": "abholbereit", "zurueck": "zurueck", "info": "unterwegs", "zugestellt": "unterwegs"}
+# Fallnummern: Onlineportal (custhelp) „JJMMTT-NNNNNN“, globaler technischer Support (seit 11/2026) „1-01234567“
+_FALL_NEU = r"(?<![\d-])(\d{1,2}-\d{7,9})(?![\d-])"
+# Antwort des technischen Supports: Ersatz zugesagt bzw. verschickt (nicht verneint/bedingt, siehe _support_antwort)
+_ERSATZ_RE = re.compile(r"sensor wurde bereits an sie verschickt|ersatzsensor (?:zu )?senden"
+                        r"|ersatz\w* (?:wird|wurde|werden) .{0,40}(?:verschickt|versendet|gesendet|zugeschickt)"
+                        r"|senden ihnen .{0,40}ersatz|ersatz\w* zu(?:zu)?(?:senden|schicken)|ersatz\w* zukommen (?:zu )?lassen"
+                        r"|(?:senden|schicken) dir .{0,40}ersatz")
+_ABGELEHNT_RE = re.compile(r"nicht die kriterien|kein(?:en)? ersatz|nicht ersetzt werden")
 
 
 def _neue_id(p):
@@ -244,7 +255,22 @@ def _fall_norm(s):
     m = re.search(r"(\d{6})\s*-\s*(\d{6})", t)
     if m:
         return m.group(1) + "-" + m.group(2)
+    m = re.search(r"(?<![\d-])(\d{1,2})\s*-\s*(\d{7,9})(?![\d-])", t)
+    if m:
+        return m.group(1) + "-" + m.group(2)
     return t[:40]
+
+
+def _support_antwort(tl):
+    """Antwort des technischen Supports aus dem (kleingeschriebenen) Mailtext: ersatz, kulanz, abgelehnt oder info.
+    Eine Zusage zählt nur, wenn davor nichts sie verneint oder an eine Bedingung knüpft („leider kein …“, „falls …“)."""
+    for mk in _ERSATZ_RE.finditer(tl):
+        davor = tl[max(0, mk.start() - 60):mk.start()]
+        if not re.search(r"\bkein\w*|\bnicht\b|\bleider\b|\bfalls\b|\bsofern\b|\bwenn\b", davor):
+            return "kulanz" if "kulanz" in tl else "ersatz"
+    if _ABGELEHNT_RE.search(tl):
+        return "abgelehnt"
+    return "info"
 
 
 # ---------------------------------------------------------------------------
@@ -321,15 +347,34 @@ def _mail_lesen(m, tz):
     if "dexcom" not in dom:
         return aus
 
+    # --- Globaler technischer Support (seit 11/2026, z. B. …@gs.dexcom.com): jede Mail nennt die Fallnummer ---
+    # „Neuer Dexcom Fall erstellt, Nr. …“, „Dexcom Fallstatus …“ (Antwort), „Dexcom – Fall abgeschlossen, Nr. …“
+    mnr = re.search(_FALL_NEU, betr) if re.search(r"fall|case|support|ticket", b) else None
+    mnr = mnr or re.search(r"supportfallnummer\D{0,20}?" + _FALL_NEU, tl)
+    if mnr:
+        nr = _fall_norm(mnr.group(1))
+        eigen = tl
+        mz = re.search(r"\s(?:von|from)\s*:\s|\sgesendet\s*:|-{3,}\s*(?:original|ursprüngliche)|\sschrieb am\s|\swrote:\s", tl)
+        if mz:
+            eigen = tl[:mz.start()]  # bei Antworten nur der eigene Text, nicht das zitierte Original
+        msn = re.search(r"\b(00\d{18})\b", t) or re.search(r"\b(JJD\d{8,22})\b", t)
+        if msn and re.search(r"ersatz|versand|versendet|verschickt|unterwegs|sendung", eigen):
+            art = _support_antwort(eigen)
+            aus.update({"typ": "ersatz_versand", "nummer": nr, "sendungsnr": msn.group(1),
+                        "antwort": "kulanz" if art == "kulanz" else "ersatz"})
+        elif re.search(r"abgeschlossen|geschlossen|closed", b):
+            aus.update({"typ": "fall_ende", "nummer": nr})
+        elif re.search(r"status|antwort|aktualisier|update", b):
+            aus.update({"typ": "fall_antwort", "antwort": _support_antwort(eigen), "nummer": nr})
+        elif re.search(r"erstellt|eröffnet|eingereicht|neuer|created", b) or "supportfallnummer lautet" in eigen:
+            aus.update({"typ": "fall", "nummern": [nr]})
+        else:
+            aus.update({"typ": "fall_antwort", "antwort": _support_antwort(eigen), "nummer": nr})
+        return aus
+
     # --- Antwort des technischen Supports ---
     if "technical support" in b or "technischer support" in b or ("sensor-ersatzrichtlinie" in tl and "technischen support" in tl):
-        if re.search(r"sensor wurde bereits an sie verschickt|ersatzsensor (?:zu )?senden|ersatz\w* (?:wird|wurde|werden) .{0,40}(?:verschickt|versendet|gesendet|zugeschickt)|senden ihnen .{0,40}ersatz", tl):
-            art = "kulanz" if "kulanz" in tl else "ersatz"
-        elif re.search(r"nicht die kriterien|kein ersatz|keinen ersatz", tl):
-            art = "abgelehnt"
-        else:
-            art = "info"
-        aus.update({"typ": "fall_antwort", "antwort": art})
+        aus.update({"typ": "fall_antwort", "antwort": _support_antwort(tl)})
         return aus
 
     # Antworten (Aw:/Re:/WG:): nur der eigene Text zählt, nicht das zitierte Original darunter
@@ -441,6 +486,21 @@ def _ableiten(mails, daten, jetzt, tz):
         liste.append((md, str(m.get("uid") or ""), m))
     liste.sort(key=lambda x: (x[0], x[1]))
 
+    # Die Mails des globalen technischen Supports nennen alle die Fallnummer: fehlt „Fall erstellt“, legt die erste
+    # Mail mit der Nummer den Fall an (gleicher Zeitpunkt, vor der Mail selbst)
+    bekannt = set()
+    for (md, u, m) in liste:
+        if m["typ"] == "fall":
+            bekannt.update(m.get("nummern") or [])
+    zusatz = []
+    for (md, u, m) in liste:
+        nr = m.get("nummer")
+        if m["typ"] in ("fall_antwort", "fall_ende", "ersatz_versand") and nr and nr not in bekannt:
+            bekannt.add(nr)
+            zusatz.append((md, u, {"uid": u, "datum": m.get("datum"), "typ": "fall", "nummern": [nr], "abgeleitet": True}))
+    if zusatz:
+        liste = sorted(liste + zusatz, key=lambda x: (x[0], x[1], 0 if x[2].get("abgeleitet") else 1))
+
     # Reklamationen aus der Karte ↔ Fall-Mails verknüpfen (ausdrücklich über die Fallnummer, sonst ±3 Tage)
     fall_mails = [(md, m) for (md, u, m) in liste if m["typ"] == "fall"]
     fall_sensor = {}
@@ -480,6 +540,7 @@ def _ableiten(mails, daten, jetzt, tz):
     nach_nr = {}
     nach_best = {}
     faelle = list(karte_faelle)
+    nach_fall = {}  # Fallnummer → Fall aus den Mails
     ank = []
     rezept = None
     genehmigung = None
@@ -538,14 +599,51 @@ def _ableiten(mails, daten, jetzt, tz):
                     nach_nr[m["sendungsnr"]] = L
         elif typ == "fall":
             fid = m["nummern"][0]
-            faelle.append({"id": fid, "nummern": list(m["nummern"]), "datum": md, "antwort": None, "antwort_datum": None,
-                           "lieferung": None, "uid": uid, "quelle": "mail", "sensor": fall_sensor.get(fid)})
+            if fid in nach_fall:
+                continue
+            f = {"id": fid, "nummern": list(m["nummern"]), "datum": md, "antwort": None, "antwort_datum": None,
+                 "lieferung": None, "uid": uid, "quelle": "mail", "sensor": fall_sensor.get(fid)}
+            faelle.append(f)
+            for n in m["nummern"]:
+                nach_fall.setdefault(n, f)
         elif typ == "fall_antwort":
-            kand = [f for f in faelle if f["quelle"] == "mail" and f["antwort"] is None
-                    and md - timedelta(days=5) <= f["datum"] <= md + timedelta(minutes=10)]
-            if kand:
-                kand[-1]["antwort"] = m.get("antwort")
-                kand[-1]["antwort_datum"] = md
+            f = nach_fall.get(m.get("nummer")) if m.get("nummer") else None
+            if f is not None:
+                # Fallstatus mit Fallnummer: die letzte aussagekräftige Antwort gilt, „info“ füllt nur eine leere
+                if m.get("antwort") != "info" or f["antwort"] is None:
+                    f["antwort"] = m.get("antwort")
+                    f["antwort_datum"] = md
+            else:
+                kand = [f for f in faelle if f["quelle"] == "mail" and f["antwort"] is None
+                        and md - timedelta(days=5) <= f["datum"] <= md + timedelta(minutes=10)]
+                if kand:
+                    kand[-1]["antwort"] = m.get("antwort")
+                    kand[-1]["antwort_datum"] = md
+        elif typ == "fall_ende":
+            pass  # bei Dexcom abgeschlossen – sagt nichts über den Ersatz (der Fall selbst entsteht notfalls oben)
+        elif typ == "ersatz_versand":
+            # Versandmail des Supports mit Fallnummer und Sendungsnummer: Ersatzpaket gehört zu diesem Fall
+            nr = m.get("sendungsnr")
+            f = nach_fall.get(m.get("nummer"))
+            if f is not None and f["antwort"] not in ("ersatz", "kulanz"):
+                f["antwort"] = m.get("antwort") or "ersatz"
+                f["antwort_datum"] = md
+            L = nach_nr.get(nr) if nr else None
+            if L is None and nr:
+                L = _neue_lieferung("D" + nr, "ersatz", md)
+                L["sendungsnr"] = nr
+                lief.append(L)
+                nach_nr[nr] = L
+            if L is not None:
+                if L["art"] == "unbekannt":
+                    L["art"] = "ersatz"
+                if L["art"] == "ersatz" and f is not None:
+                    for alt in faelle:
+                        if alt is not f and alt.get("lieferung") == L["id"]:
+                            alt["lieferung"] = None
+                    L["faelle"] = [f["id"]]
+                    f["lieferung"] = L["id"]
+                L["quellen"].append(uid)
         elif typ == "dhl":
             nr = m.get("sendungsnr")
             L = nach_nr.get(nr) if nr else None

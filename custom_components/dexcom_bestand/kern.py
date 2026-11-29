@@ -190,6 +190,7 @@ class DexcomKern:
             "stand": m.get("stand") or "",
             "treffer": m.get("treffer") or 0,
             "fehler": m.get("fehler") or "",
+            "erkennung": m.get("erkennung"),
         }
 
     def _anfang_anwenden(self) -> None:
@@ -405,7 +406,8 @@ class DexcomKern:
         return L._datum(self.daten["einstellungen"].get("gmail_ab")) or (dt_util.now().date() - timedelta(days=365))
 
     async def async_gmail(self, neu: bool = False) -> dict:
-        """Neue Dexcom-, Support- und DHL-Mails lesen (mit „neu“ alle noch einmal)."""
+        """Neue Dexcom-, Support- und DHL-Mails lesen (mit „neu“ alle noch einmal – automatisch auch einmal nach
+        einem Update mit geänderter Erkennung, damit schon gelesene Mails neu ausgewertet werden)."""
         async with self._mail_sperre:
             mc = self.mails
             z = self.zugang()
@@ -416,6 +418,10 @@ class DexcomKern:
                     else "Das gewählte Postfach (IMAP-Integration) gibt es nicht mehr."
                 )
                 return {"ok": False, "fehler": mc["fehler"]}
+            if not neu and mc.get("erkennung") != L.ERKENNUNG:
+                neu = True
+                if mc["mails"]:
+                    _LOGGER.info("Dexcom: Mail-Erkennung geändert – lese alle Mails neu")
             bekannte = [] if neu else list(mc["mails"].keys())
             try:
                 r = await self._ex(mail.mails_holen, z, self._mails_ab(), bekannte, 200, 8000, [], self._tz(), True)
@@ -432,6 +438,7 @@ class DexcomKern:
             if neu:
                 mc["mails"] = {}
             mc["mails"].update(r["neu"])
+            mc["erkennung"] = L.ERKENNUNG
             mc["stand"] = L._iso(dt_util.now())
             mc["treffer"] = len(r["uids"])
             mc["fehler"] = ""

@@ -92,7 +92,7 @@ reklamation:
       selector:
         text:
     fall:
-      example: 260101-000123
+      example: 1-01234567
       selector:
         text:
     grund:
@@ -129,7 +129,7 @@ vorzeitig:
       selector:
         text:
     fall:
-      example: 260101-000123
+      example: 1-01234567
       selector:
         text:
     entfernt:

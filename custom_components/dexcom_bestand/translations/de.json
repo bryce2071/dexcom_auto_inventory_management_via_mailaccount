@@ -230,7 +230,7 @@
         },
         "fall": {
           "name": "Fallnummer",
-          "description": "Fall-Referenznummer von Dexcom."
+          "description": "Fallnummer von Dexcom (z. B. 1-01234567)."
         },
         "grund": {
           "name": "Grund",
@@ -272,7 +272,7 @@
         },
         "fall": {
           "name": "Fallnummer",
-          "description": "Nur bei reklamiert: Fall-Referenznummer von Dexcom (optional, kommt sonst per Mail)."
+          "description": "Nur bei reklamiert: Fallnummer von Dexcom (optional, kommt sonst per Mail)."
         },
         "entfernt": {
           "name": "Beendet am",
@@ -290,7 +290,7 @@
       "fields": {
         "fall_id": {
           "name": "Fall",
-          "description": "Fall-Referenznummer."
+          "description": "Fallnummer von Dexcom."
         },
         "aktion": {
           "name": "Aktion",

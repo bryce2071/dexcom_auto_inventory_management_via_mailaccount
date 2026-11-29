@@ -25,7 +25,7 @@
  *   titel: ""
  *   tab: sensoren | lieferungen | reklamationen
  */
-const DXK_VERSION = "1.3.1";
+const DXK_VERSION = "1.3.2";
 const WT = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
 const NB = " ";
 const TABS = [
@@ -724,7 +724,7 @@ function fallZeile(f, m) {
 
 function faelleHtml(m) {
   const liste = m.daten.faelle || [];
-  const kopf = `<div class="erkl klein">Reklamieren: Sensor antippen → „Reklamieren“. Support-Fälle aus den Mails (Fall-Referenznummer) werden automatisch zugeordnet, Ersatzpakete per DHL erkannt.</div>`;
+  const kopf = `<div class="erkl klein">Reklamieren: Sensor antippen → „Reklamieren“. Support-Fälle aus den Mails (Fallnummer) werden automatisch zugeordnet, Ersatzpakete per DHL erkannt.</div>`;
   if (!liste.length) return kopf + `<div class="leer">Keine Reklamationen.</div>`;
   const offen = liste.filter((f) => ["offen", "zugesagt", "unterwegs"].includes(f.status) && !f.historisch);
   const rest = liste.filter((f) => !offen.includes(f));
@@ -947,7 +947,7 @@ function reklamationForm(d, m) {
 <div class="inhalt">
 ${feld("Reklamiert am", eingabe("am", f.am, { type: "date", cls: "mittel2" }))}
 ${feld("Ausgefallen am", eingabe("ausfall_am", f.ausfall_am, { type: "datetime-local", cls: "mittel2" }), tx ? "Wann der Transmitter nicht mehr ging (beendet ihn)" : "Wann der Sensor nicht mehr ging (setzt auch „entfernt“)")}
-${feld("Fallnummer", eingabe("fall", f.fall, { ph: "z. B. 260101-000123 (optional)" }), "Kommt per Mail und wird sonst automatisch zugeordnet")}
+${feld("Fallnummer", eingabe("fall", f.fall, { ph: "z. B. 1-01234567 (optional)" }), "Kommt per Mail und wird sonst automatisch zugeordnet")}
 ${tx ? `${feld("Grund", `<div class="chips">${gruende.map((g) => `<button class="${f.grund === g ? "an" : ""}" data-a="chip" data-f="grund" data-v="${esc(g)}">${esc(g)}</button>`).join("")}</div>`)}
 ${feld("", eingabe("grund", f.grund, { ph: "oder eigener Grund" }))}` : grundFelder(f, m)}
 ${feld("Notiz", textfeld("notiz", f.notiz))}
@@ -974,7 +974,7 @@ function vorzeitigForm(d, m) {
     rek = feld("Reklamiert?", chips("reklamiert", ["ja", "nein"], f.reklamiert, { ja: "Ja", nein: "Nein" }), "Bei Dexcom gemeldet (Webportal oder Telefon)?");
     if (f.reklamiert === "ja") {
       rek += feld("Reklamiert am", eingabe("am", f.am, { type: "date", cls: "mittel2" }))
-        + feld("Fallnummer", eingabe("fall", f.fall, { ph: "z. B. 260101-000123 (optional)" }), "Kommt per Mail und wird sonst automatisch zugeordnet – danach wird auf das Ersatzpaket geachtet");
+        + feld("Fallnummer", eingabe("fall", f.fall, { ph: "z. B. 1-01234567 (optional)" }), "Kommt per Mail und wird sonst automatisch zugeordnet – danach wird auf das Ersatzpaket geachtet");
     } else if (f.reklamiert === "nein") {
       rek += `<div class="info klein">${icon("mdi:information-outline")}<span>Dexcom ersetzt Sensoren, die vor dem Ende ausfallen: dexcom.com/DETechSupport oder <a href="tel:${TEL_TECHNIK}">${TEL_TECHNIK.replace(/^0800(\d{3})(\d{4})$/, "0800 $1 $2")}</a>. Später doch reklamiert? Im Sensor unter „Reklamiert …“ eintragen.</span></div>`;
     }

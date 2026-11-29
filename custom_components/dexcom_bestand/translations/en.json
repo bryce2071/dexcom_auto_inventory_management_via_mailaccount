@@ -219,7 +219,7 @@
         },
         "fall": {
           "name": "Fallnummer",
-          "description": "Fall-Referenznummer von Dexcom."
+          "description": "Dexcom case number (e.g. 1-01234567)."
         },
         "grund": {
           "name": "Grund",
@@ -279,7 +279,7 @@
       "fields": {
         "fall_id": {
           "name": "Fall",
-          "description": "Fall-Referenznummer."
+          "description": "Dexcom case number."
         },
         "aktion": {
           "name": "Aktion",
