@@ -485,6 +485,42 @@ def _mail_lesen(m, tz):
 
 # ---------------------------------------------------------------------------
 # Auswertung: Lieferungen, Fälle, Sensoren, Bestand, Meldungen
+_DHL_KURZ = {"unterwegs": "unterwegs", "heute": "kommt heute", "gleich": "kommt gleich", "zugestellt": "zugestellt",
+             "abholbereit": "abholbereit", "verzoegert": "verzögert", "zurueck": "geht zurück", "info": "Info"}
+_ANTWORT_KURZ = {"ersatz": "Ersatz zugesagt", "kulanz": "Ersatz aus Kulanz", "abgelehnt": "abgelehnt", "info": "ohne Zusage"}
+_TYP_KURZ = {"versand": "Dexcom: Lieferung versendet", "ankuendigung": "Dexcom: Lieferung angekündigt",
+             "rezept_info": "Dexcom: Folgerezept", "fall": "Support: Fall angelegt", "fall_ende": "Support: Fall abgeschlossen",
+             "ersatz_versand": "Support: Ersatz verschickt"}
+
+
+def _mail_kurz(m):
+    """Kurzbeschreibung einer erkannten Mail für die Karte, z. B. „DHL: Sendung unterwegs“."""
+    t = m.get("typ")
+    if t == "dhl":
+        return "DHL: Sendung " + _DHL_KURZ.get(m.get("status"), m.get("status") or "")
+    if t in _TYP_KURZ:
+        return _TYP_KURZ[t]
+    if t == "shop_bestellt":
+        return "Dexcom: Ersatzbestellung" if m.get("ersatz") else "Webshop: Bestellung"
+    if t == "shop_versand":
+        return "Dexcom: Ersatz unterwegs" if m.get("ersatz") else "Webshop: Versand"
+    if t == "fall_antwort":
+        a = _ANTWORT_KURZ.get(m.get("antwort"))
+        return "Support: Antwort" + (" – " + a if a else "")
+    b = re.sub(r"\s+", " ", str(m.get("betreff") or "")).strip()
+    return "ohne Bedeutung für den Bestand" + (" („" + b[:60] + ("…" if len(b) > 60 else "") + "“)" if b else "")
+
+
+def _neueste_mail(mails, tz):
+    """Die zuletzt eingegangene der erkannten Mails als {"datum", "text"} – oder None."""
+    best, bz = None, None
+    for m in (mails or {}).values():
+        z = _zeit(m.get("datum"), tz)
+        if z is not None and (bz is None or z > bz):
+            best, bz = m, z
+    return {"datum": _iso(bz), "text": _mail_kurz(best)} if best is not None else None
+
+
 # ---------------------------------------------------------------------------
 
 def _neue_lieferung(lid, art, versendet):

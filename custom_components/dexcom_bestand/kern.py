@@ -450,7 +450,10 @@ class DexcomKern:
                 await self.async_geaendert()
             else:
                 self.veroeffentlichen()
-            return {"ok": True, "neu": len(r["neu"]), "treffer": len(r["uids"]), "erkannt": zaehl}
+            # „neueste“: zuletzt eingegangene Mail überhaupt (oft schon eine Minute nach Eingang automatisch gelesen),
+            # „neu_neueste“: die neueste aus diesem Lauf – für die Rückmeldung in der Karte
+            return {"ok": True, "neu": len(r["neu"]), "treffer": len(r["uids"]), "erkannt": zaehl,
+                    "neueste": L._neueste_mail(mc["mails"], self._tz()), "neu_neueste": L._neueste_mail(r["neu"], self._tz())}
 
     async def _async_imap_ereignis(self, event: Event) -> None:
         """Neue Mail laut IMAP-Integration: eine Minute später nachsehen (mehrere Mails → ein Lauf)."""
@@ -609,7 +612,7 @@ class DexcomKern:
         a = self._auswerten(jetzt)
         mc = self.mails
         return L._ausgabe(a, self.daten, {"stand": mc["stand"], "treffer": mc["treffer"], "mails": len(mc["mails"]),
-                                          "fehler": mc["fehler"]}, jetzt)
+                                          "fehler": mc["fehler"], "neueste": L._neueste_mail(mc["mails"], self._tz())}, jetzt)
 
     async def _dienst_sensor(self, p: dict) -> dict:
         foto = p.get("foto")

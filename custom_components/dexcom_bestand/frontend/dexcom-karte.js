@@ -25,7 +25,7 @@
  *   titel: ""
  *   tab: sensoren | lieferungen | reklamationen
  */
-const DXK_VERSION = "1.3.4";
+const DXK_VERSION = "1.3.5";
 const WT = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
 const NB = " ";
 const TABS = [
@@ -460,6 +460,16 @@ export function sensorStatus(s) {
   }
   if (s.status === "verbraucht") return { text: `${tageText(s.gehalten_h)} gehalten`, cls: "" };
   return { text: s.status || "", cls: "" };
+}
+
+/** Rückmeldung nach „Jetzt im Postfach nachsehen“: eine automatisch schon gelesene Mail ist keine „neue“ mehr –
+ * daher immer die neueste Mail nennen, damit klar ist, dass sie angekommen ist. */
+export function gmailMeldung(r, tz, heute) {
+  const kurz = (x) => (x && x.datum ? `${tagZeit(x.datum, tz, heute)} · ${x.text || ""}` : "");
+  const n = (r && r.neu) || 0;
+  if (n === 1 && kurz(r.neu_neueste)) return `1 neue Mail gelesen: ${kurz(r.neu_neueste)}.`;
+  if (n > 0) return `${n} neue Mails gelesen${kurz(r.neu_neueste) ? `, neueste: ${kurz(r.neu_neueste)}` : ""}.`;
+  return `Keine neuen Mails.${kurz(r && r.neueste) ? ` Zuletzt eingegangen: ${kurz(r.neueste)} (schon eingelesen).` : ""}`;
 }
 
 export function fallText(f, tz) {
@@ -1279,7 +1289,7 @@ ${feld("Fotos behalten", eingabe("foto_tage", f.foto_tage, { type: "number", mod
 ${feld("Handy", eingabe("notify", f.notify, { ph: "mobile_app_…" }), `notify-Dienst · <button class="link" data-a="test-push">Test senden</button>`)}
 ${schalter("erkennung", f.erkennung, "Sensor- und Transmitterwechsel automatisch erkennen", "über die CGM-Entitäten (Auswahl unter Integration → Konfigurieren)")}
 <div class="abschnitt">Mails</div>
-<div class="info klein">${icon("mdi:email-outline")}<span>${g.fehler ? esc(g.fehler) + " · " : ""}${g.mails || 0} Mails von Dexcom, Support und DHL seit ${esc(datumText(f.gmail_ab, tz))}${g.stand ? `, zuletzt ${esc(tagZeit(g.stand, tz, m.heute))}` : ""}. Nur lesen – nichts wird markiert oder verschoben.</span></div>
+<div class="info klein">${icon("mdi:email-outline")}<span>${g.fehler ? esc(g.fehler) + " · " : ""}${g.mails || 0} Mails von Dexcom, Support und DHL seit ${esc(datumText(f.gmail_ab, tz))}${g.stand ? `, zuletzt geprüft ${esc(tagZeit(g.stand, tz, m.heute))}` : ""}.${g.neueste ? ` Neueste Mail: ${esc(tagZeit(g.neueste.datum, tz, m.heute))} · ${esc(g.neueste.text)}.` : ""} Nur lesen – nichts wird markiert oder verschoben.</span></div>
 <div class="aktionen">${knopf("gmail-dlg", "Jetzt prüfen", "", d, "mdi:email-search-outline")}${knopf("gmail-neu", "Alle neu einlesen", "", d)}</div>
 ${meld ? `<div class="abschnitt">Letzte Meldungen</div>${meld}` : ""}
 ${pk ? `<div class="abschnitt">Papierkorb</div>${pk}` : ""}
@@ -2676,7 +2686,7 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
         }
         await this._laden();
         if (ausDialog && this._dlg) this._dialogRender(false);
-        this._melden(r && r.neu ? `${r.neu} neue Mail${r.neu === 1 ? "" : "s"} gelesen.` : "Keine neuen Dexcom-Mails.");
+        this._melden(gmailMeldung(r, this._tz(), heuteIn(this._tz())));
       } catch (err) {
         this._gmailLaeuft = false;
         if (ausDialog && this._dlg) this._dlgFehler(fehlerText(err));
