@@ -23,7 +23,7 @@ VERLAUF_MAX = 30
 PAPIERKORB = 20
 # Stand der Mail-Erkennung: bei jeder Änderung von _mail_lesen hochzählen – dann liest die Integration beim nächsten
 # Mail-Lauf einmal alle Mails neu, damit schon gelesene Mails mit der neuen Erkennung ausgewertet werden
-ERKENNUNG = 2
+ERKENNUNG = 3
 MELDUNGEN_MAX = 40
 KUNDENSERVICE = "0800 724 6447 (Mo–Fr 8–17 Uhr)"
 
@@ -362,6 +362,9 @@ def _mail_lesen(m, tz):
             art = _support_antwort(eigen)
             aus.update({"typ": "ersatz_versand", "nummer": nr, "sendungsnr": msn.group(1),
                         "antwort": "kulanz" if art == "kulanz" else "ersatz"})
+            mbn = re.search(r"\b(DE\d{6,}[A-Z]{0,3})\b", t)
+            if mbn:
+                aus["bestellnr"] = mbn.group(1)  # Ersatzbestellung dazu (dieselbe Lieferung)
         elif re.search(r"abgeschlossen|geschlossen|closed", b):
             aus.update({"typ": "fall_ende", "nummer": nr})
         elif re.search(r"status|antwort|aktualisier|update", b):
@@ -427,16 +430,21 @@ def _mail_lesen(m, tz):
         aus.update(extra)
         return aus
 
-    # --- Webshop ---
+    # --- Webshop und Ersatzbestellung des globalen Supports („Deine Dexcom Ersatzbestellung, Nr. DE…“, seit 11/2026:
+    # nennt keine Fallnummer – die Zuordnung zum Fall geschieht in _ableiten) ---
     mn = re.search(r"\b(DE\d{6,}[A-Z]{0,3})\b", t)
     if mn and "bestellung" in (b + " " + tl[:300]):
         nr = mn.group(1)
-        if "sendungsverfolgungsnummer" in tl and re.search(r"auf dem weg|versandt", b + " " + tl[:500]):
-            ms = re.search(r"Sendungsverfolgungsnummer[^0-9]{0,90}(\d{12,22})", t)
-            aus.update({"typ": "shop_versand", "bestellnr": nr, "sendungsnr": ms.group(1) if ms else None})
+        ersatz = bool(re.search(r"ersatzbestellung|ersatzlieferung|ersatzprodukt|ersatzsensor", b + " " + tl[:800]))
+        ms = re.search(r"Sendungsverfolgungsnummer[^0-9]{0,90}(\d{12,22})", t)
+        msn = ms or re.search(r"\b(00\d{18})\b", t) or re.search(r"\b(JJD\d{8,22})\b", t)
+        if ("sendungsverfolgungsnummer" in tl and re.search(r"auf dem weg|versandt", b + " " + tl[:500])) or (
+                msn and re.search(r"auf dem weg|versandt|versendet|verschickt|unterwegs", b + " " + tl[:800])):
+            aus.update({"typ": "shop_versand", "bestellnr": nr, "sendungsnr": msn.group(1) if msn else None})
         else:
             anzahl = 0
             modell = None
+            tx = 0
             for x in re.finditer(r"Dexcom (G7 15 Tage|G7|G6|ONE\+?) Sensor ([A-Z0-9-]{4,}) (\d+)\s*[·x×]\s*Menge", t):
                 anzahl += int(x.group(3))
                 modell = modell or _modell_norm(x.group(1))
@@ -444,7 +452,19 @@ def _mail_lesen(m, tz):
                 for x in re.finditer(r"Dexcom (G7|G6|ONE\+?) Monatspaket ([A-Z0-9-]{4,}) (\d+)\s*[·x×]\s*Menge", t):
                     anzahl += 3 * int(x.group(3))
                     modell = modell or _modell_norm(x.group(1))
+            if anzahl == 0:
+                # Bestellübersicht des globalen Supports: „G6 Sensor Kit 1-pack, 1 unit(s)“
+                for x in re.finditer(r"\b(G7 15 Tage|G7|G6|ONE\+?)\s+(?i:sensor)(?:\s+(?i:kit))?(?:\s+(\d+)\s*-?\s*(?i:pack))?"
+                                     r"[\s,]*(\d+)\s*(?i:unit)", t):
+                    anzahl += int(x.group(2) or 1) * int(x.group(3))
+                    modell = modell or _modell_norm(x.group(1))
+                for x in re.finditer(r"\b(G6)\s+(?i:transmitter)(?:\s+(?i:kit))?(?:\s+(\d+)\s*-?\s*(?i:pack))?[\s,]*(\d+)\s*(?i:unit)", t):
+                    tx += int(x.group(2) or 1) * int(x.group(3))
             aus.update({"typ": "shop_bestellt", "bestellnr": nr, "anzahl": anzahl or None, "modell": modell})
+            if tx:
+                aus["transmitter"] = tx
+        if ersatz:
+            aus["ersatz"] = True
         aus.update(extra)
         return aus
 
@@ -544,6 +564,16 @@ def _ableiten(mails, daten, jetzt, tz):
     ank = []
     rezept = None
     genehmigung = None
+
+    def offener_fall(md):
+        """Fall für ein Ersatzpaket bzw. eine Ersatzbestellung ohne Fallnummer: offen (noch ohne Lieferung, nicht
+        abgelehnt) aus den 21 Tagen davor – zuerst mit Zusage, dann aus den Mails, dann der älteste."""
+        offen = [f for f in faelle if f["lieferung"] is None and f["datum"] <= md
+                 and f["datum"] >= md - timedelta(days=21) and f["antwort"] != "abgelehnt"]
+        offen.sort(key=lambda f: (0 if f["antwort"] in ("ersatz", "kulanz") else 1,
+                                  0 if f["quelle"] == "mail" else 1, f["datum"]))
+        return offen[0] if offen else None
+
     for (md, uid, m) in liste:
         typ = m["typ"]
         if m.get("folgerezept") and (rezept is None or md >= rezept["mail"]):
@@ -581,10 +611,12 @@ def _ableiten(mails, daten, jetzt, tz):
             nr = m.get("bestellnr") or uid
             L = nach_best.get(nr)
             if L is None:
-                L = _neue_lieferung("S" + nr, "shop", None)
+                L = _neue_lieferung("S" + nr, "ersatz" if m.get("ersatz") else "shop", None)
                 L["bestellnr"] = nr
                 lief.append(L)
                 nach_best[nr] = L
+            elif m.get("ersatz") and L["art"] == "shop":
+                L["art"] = "ersatz"
             L["quellen"].append(uid)
             if typ == "shop_bestellt":
                 L["bestellt"] = L["bestellt"] or md
@@ -592,11 +624,19 @@ def _ableiten(mails, daten, jetzt, tz):
                     L["anzahl_mail"] = m["anzahl"]
                 if m.get("modell"):
                     L["modell_mail"] = m["modell"]
+                if m.get("transmitter"):
+                    L["transmitter_mail"] = m["transmitter"]
             else:
                 L["versendet"] = md
                 if m.get("sendungsnr"):
                     L["sendungsnr"] = m["sendungsnr"]
                     nach_nr[m["sendungsnr"]] = L
+            # Ersatzbestellung: die Mails nennen keine Fallnummer – sie gehört zum offenen Fall (wie ein Ersatzpaket per DHL)
+            if L["art"] == "ersatz" and not L["faelle"]:
+                f = offener_fall(md)
+                if f is not None:
+                    L["faelle"] = [f["id"]]
+                    f["lieferung"] = L["id"]
         elif typ == "fall":
             fid = m["nummern"][0]
             if fid in nach_fall:
@@ -629,13 +669,21 @@ def _ableiten(mails, daten, jetzt, tz):
                 f["antwort"] = m.get("antwort") or "ersatz"
                 f["antwort_datum"] = md
             L = nach_nr.get(nr) if nr else None
+            # schon als Ersatzbestellung bekannt (Bestellnummer oder am Fall, noch ohne Sendung)? – dieselbe Lieferung
+            if L is None and m.get("bestellnr"):
+                L = nach_best.get(m["bestellnr"])
+            if L is None and f is not None and f.get("lieferung"):
+                L = next((x for x in lief if x["id"] == f["lieferung"] and not x.get("sendungsnr")), None)
             if L is None and nr:
                 L = _neue_lieferung("D" + nr, "ersatz", md)
-                L["sendungsnr"] = nr
                 lief.append(L)
-                nach_nr[nr] = L
             if L is not None:
-                if L["art"] == "unbekannt":
+                if nr and not L.get("sendungsnr"):
+                    L["sendungsnr"] = nr
+                if nr:
+                    nach_nr[nr] = L
+                L["versendet"] = L.get("versendet") or md
+                if L["art"] in ("unbekannt", "shop"):
                     L["art"] = "ersatz"
                 if L["art"] == "ersatz" and f is not None:
                     for alt in faelle:
@@ -650,11 +698,16 @@ def _ableiten(mails, daten, jetzt, tz):
             if L is None and nr:
                 kand = [x for x in lief if x["art"] in ("quartal", "shop") and not x.get("sendungsnr") and x.get("versendet")
                         and md - timedelta(days=4) <= x["versendet"] <= md + timedelta(hours=12)]
+                # bestätigte Ersatzbestellung, zu der noch keine Sendungsnummer bekannt ist (bis 14 Tage)
+                kand_e = [x for x in lief if x["art"] == "ersatz" and x.get("bestellt") and not x.get("sendungsnr")
+                          and md - timedelta(days=14) <= x["bestellt"] <= md + timedelta(hours=12)]
                 if kand:
                     L = kand[-1]
+                elif kand_e:
+                    L = kand_e[0]
+                    L["versendet"] = L.get("versendet") or md
                 else:
-                    offen = [f for f in faelle if f["lieferung"] is None and f["datum"] <= md
-                             and f["datum"] >= md - timedelta(days=21) and f["antwort"] != "abgelehnt"]
+                    f_offen = offener_fall(md)
                     # angekündigte Quartalslieferung, deren Versandzeitraum begonnen hat (Dexcom schickt nicht immer eine Versandmail)
                     q_versand = [x["versendet"] for x in lief if x["art"] == "quartal" and x.get("versendet")]
                     q_letzte = max(q_versand) if q_versand else None
@@ -665,13 +718,11 @@ def _ableiten(mails, daten, jetzt, tz):
                             q_start = _datum(q_ank[-1]["vorbereitung_ab"])
                         elif q_ank[-1].get("versand_geplant"):
                             q_start = _datum(q_ank[-1]["versand_geplant"]) - timedelta(days=1)
-                    if not offen and q_start is not None and md.date() >= q_start:
+                    if f_offen is None and q_start is not None and md.date() >= q_start:
                         L = _neue_lieferung("D" + nr, "quartal", md)
                         L["abgeleitet"] = True
-                    elif offen:
-                        offen.sort(key=lambda f: (0 if f["antwort"] in ("ersatz", "kulanz") else 1,
-                                                  0 if f["quelle"] == "mail" else 1, f["datum"]))
-                        f = offen[0]
+                    elif f_offen is not None:
+                        f = f_offen
                         L = _neue_lieferung("D" + nr, "ersatz", md)
                         L["faelle"] = [f["id"]]
                         f["lieferung"] = L["id"]
@@ -814,6 +865,8 @@ def _ableiten(mails, daten, jetzt, tz):
             st = "erhalten"
         elif L is not None and L.get("zugestellt_am"):
             st = "erhalten"
+        elif L is not None and L.get("status") == "bestellt":
+            st = "bestellt"  # Ersatzbestellung bestätigt, noch nicht verschickt
         elif L is not None:
             st = "unterwegs"
         elif f["antwort"] == "abgelehnt":
@@ -1182,8 +1235,9 @@ def _auswerten(daten, mails, jetzt, tz):
     else:
         warn.append({"art": "inventur", "text": "Noch keine Inventur – Bestand unbekannt."})
     for f in abl["faelle"]:
-        if not f["historisch"] and f["status"] in ("offen", "zugesagt") and (jetzt - f["datum"]).days >= int(e.get("ersatz_tage", 7)):
-            warn.append({"art": "ersatz", "text": "Reklamation vom " + f["datum"].strftime("%d.%m.") + (" (Fall " + f["id"] + ")" if f["quelle"] == "mail" else "") + ": noch kein Ersatz."})
+        if not f["historisch"] and f["status"] in ("offen", "zugesagt", "bestellt") and (jetzt - f["datum"]).days >= int(e.get("ersatz_tage", 7)):
+            warn.append({"art": "ersatz", "text": "Reklamation vom " + f["datum"].strftime("%d.%m.") + (" (Fall " + f["id"] + ")" if f["quelle"] == "mail" else "")
+                         + (": Ersatz bestellt, aber noch nicht verschickt." if f["status"] == "bestellt" else ": noch kein Ersatz.")})
     for L in lief:
         if L["art"] == "unbekannt" and not L.get("aus") and (best is None or (L.get("zugestellt_am") or L.get("versendet") or jetzt) > _zeit(best["seit"], tz)):
             warn.append({"art": "sendung", "text": "Dexcom-Sendung " + (L["versendet"].strftime("%d.%m.") if L.get("versendet") else "") + " ohne Zuordnung – Ersatz oder Lieferung?"})
@@ -1346,7 +1400,7 @@ def _meldungen_faellig(a, daten, jetzt, tz):
         except Exception:
             frist_tage = 7
         for f in a["abl"]["faelle"]:
-            if f["historisch"] or f["status"] not in ("offen", "zugesagt"):
+            if f["historisch"] or f["status"] not in ("offen", "zugesagt", "bestellt"):
                 continue
             if start and f["datum"].date() < start:
                 continue
@@ -1360,6 +1414,9 @@ def _meldungen_faellig(a, daten, jetzt, tz):
             text = wer + " vom " + f["datum"].strftime("%d.%m.") + ": seit " + str(tage) + " Tagen kein Ersatzpaket."
             if f["status"] == "zugesagt":
                 text += " Dexcom hatte Ersatz zugesagt."
+            elif f["status"] == "bestellt":
+                lb = next((x for x in a["abl"]["lieferungen"] if x["id"] == f.get("lieferung")), None)
+                text += " Ersatz ist bestellt" + ((" (Nr. " + lb["bestellnr"] + ")") if lb and lb.get("bestellnr") else "") + ", aber noch nicht verschickt."
             text += " Technischer Support 0800 724 6449."
             aus.append({"key": key, "art": "ersatz", "titel": "Dexcom: Ersatz fehlt", "text": text, "tag": "dexcom-ersatz-" + f["id"]})
     rz = a["folgerezept"]

@@ -25,7 +25,7 @@
  *   titel: ""
  *   tab: sensoren | lieferungen | reklamationen
  */
-const DXK_VERSION = "1.3.2";
+const DXK_VERSION = "1.3.3";
 const WT = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
 const NB = " ";
 const TABS = [
@@ -55,12 +55,13 @@ export const LIEF_STATUS = {
 export const FALL_STATUS = {
   offen: "noch keine Antwort",
   zugesagt: "Ersatz zugesagt",
+  bestellt: "Ersatz bestellt",
   unterwegs: "Ersatz unterwegs",
   erhalten: "Ersatz erhalten",
   abgelehnt: "kein Ersatz",
   erledigt: "abgeschlossen",
 };
-const FALL_KURZ = { offen: "ohne Antwort", zugesagt: "zugesagt", unterwegs: "Ersatz unterwegs", erhalten: "Ersatz erhalten", abgelehnt: "abgelehnt", erledigt: "erledigt" };
+const FALL_KURZ = { offen: "ohne Antwort", zugesagt: "zugesagt", bestellt: "Ersatz bestellt", unterwegs: "Ersatz unterwegs", erhalten: "Ersatz erhalten", abgelehnt: "abgelehnt", erledigt: "erledigt" };
 const GRUENDE = ["Sensorfehler", "Signalverlust", "Aufwärmen fehlgeschlagen", "Ungenaue Werte", "Pflaster gelöst", "Applikator defekt"];
 // Auswahl „+ Neuer Grund …“ in der Liste der Gründe (dann erscheint ein Textfeld)
 const NEU_GRUND = "__neu__";
@@ -558,7 +559,7 @@ function kachelnHtml(m) {
     }
   }
   // Reklamationen
-  const offen = (d.faelle || []).filter((f) => !f.historisch && ["offen", "zugesagt", "unterwegs"].includes(f.status));
+  const offen = (d.faelle || []).filter((f) => !f.historisch && ["offen", "zugesagt", "bestellt", "unterwegs"].includes(f.status));
   const rw = `<b>${offen.length}</b><span>offen</span>`;
   let ru = "";
   let rcls = "";
@@ -714,7 +715,7 @@ function fallZeile(f, m) {
   const tr = f.sensor && !s ? transmitterById(m.daten, f.sensor) : null;
   if (tr) z2.push(txName(tr));
   if (f.historisch) z2.push("vor der Bestandsführung");
-  const icn = f.status === "erhalten" ? "mdi:check-circle-outline" : f.status === "erledigt" ? "mdi:check" : f.status === "abgelehnt" ? "mdi:close-circle-outline" : "mdi:clock-outline";
+  const icn = f.status === "erhalten" ? "mdi:check-circle-outline" : f.status === "erledigt" ? "mdi:check" : f.status === "abgelehnt" ? "mdi:close-circle-outline" : f.status === "bestellt" ? "mdi:package-variant-closed" : "mdi:clock-outline";
   return `<div class="z" data-a="fall" data-id="${esc(f.id)}" role="button" tabindex="0">
   <div class="zt"><b>${p ? `${p.t}.${p.m}.` : "–"}</b><span>${p ? p.j : ""}</span></div>
   <div class="zm"><div class="z1"><span class="weg">${esc(titel)}</span></div><div class="z2"><span class="badge ${fallCls(f)}">${esc(z2[0])}</span>${esc(z2.slice(1).join(" · "))}</div></div>
@@ -724,9 +725,9 @@ function fallZeile(f, m) {
 
 function faelleHtml(m) {
   const liste = m.daten.faelle || [];
-  const kopf = `<div class="erkl klein">Reklamieren: Sensor antippen → „Reklamieren“. Support-Fälle aus den Mails (Fallnummer) werden automatisch zugeordnet, Ersatzpakete per DHL erkannt.</div>`;
+  const kopf = `<div class="erkl klein">Reklamieren: Sensor antippen → „Reklamieren“. Support-Fälle aus den Mails (Fallnummer) werden automatisch zugeordnet, Ersatzbestellungen und Ersatzpakete (DHL) dem offenen Fall.</div>`;
   if (!liste.length) return kopf + `<div class="leer">Keine Reklamationen.</div>`;
-  const offen = liste.filter((f) => ["offen", "zugesagt", "unterwegs"].includes(f.status) && !f.historisch);
+  const offen = liste.filter((f) => ["offen", "zugesagt", "bestellt", "unterwegs"].includes(f.status) && !f.historisch);
   const rest = liste.filter((f) => !offen.includes(f));
   return kopf + offen.map((f) => fallZeile(f, m)).join("") + (offen.length && rest.length ? `<div class="tag-kopf"><span>Erledigt / früher</span></div>` : "") + rest.map((f) => fallZeile(f, m)).join("");
 }
@@ -759,7 +760,7 @@ ${d ? heroHtml(m) + kachelnHtml(m) + hinweiseHtml(m) : ""}
 }
 
 function zaehler(d) {
-  const n = (d.faelle || []).filter((f) => !f.historisch && ["offen", "zugesagt", "unterwegs"].includes(f.status)).length;
+  const n = (d.faelle || []).filter((f) => !f.historisch && ["offen", "zugesagt", "bestellt", "unterwegs"].includes(f.status)).length;
   return n ? ` <span class="zahl">${n}</span>` : "";
 }
 
@@ -841,7 +842,7 @@ ${wert("Grund", r.grund ? esc(r.grund) : "")}
 ${wert("Ersatz", f ? `<span class="badge ${fallCls(f)}">${esc(fallText(f, tz))}</span>` : "", f && f.antwort_datum ? `Dexcom-Antwort ${esc(datumText(f.antwort_datum, tz))}${f.antwort === "kulanz" ? " (Kulanz)" : ""}` : "")}
 ${wert("Notiz", r.notiz ? esc(r.notiz) : "")}
 <div class="aktionen">
-${f && ["offen", "zugesagt", "unterwegs"].includes(f.status) ? knopf("rek-ersatz", "Ersatz erhalten", "haupt", d, "mdi:package-variant-closed-check") : ""}
+${f && ["offen", "zugesagt", "bestellt", "unterwegs"].includes(f.status) ? knopf("rek-ersatz", "Ersatz erhalten", "haupt", d, "mdi:package-variant-closed-check") : ""}
 ${f && f.status === "erhalten" && r.ersatz_erhalten_am ? knopf("rek-ersatz-offen", "Ersatz doch nicht da", "", d) : ""}
 ${r.erledigt ? knopf("rek-offen", "Wieder öffnen", "", d) : knopf("rek-erledigt", "Abschließen", "", d, "mdi:check")}
 ${knopf("rek-aendern", "Ändern", "", d, "mdi:pencil-outline")}
@@ -1034,7 +1035,7 @@ ${wert("Grund", r.grund ? esc(r.grund) : "")}
 ${wert("Ersatz", f ? `<span class="badge ${fallCls(f)}">${esc(fallText(f, tz))}</span>` : "", f && f.antwort_datum ? `Dexcom-Antwort ${esc(datumText(f.antwort_datum, tz))}` : "")}
 ${wert("Notiz", r.notiz ? esc(r.notiz) : "")}
 <div class="aktionen">
-${f && ["offen", "zugesagt", "unterwegs"].includes(f.status) ? knopf("rek-ersatz", "Ersatz erhalten", "haupt", d, "mdi:package-variant-closed-check") : ""}
+${f && ["offen", "zugesagt", "bestellt", "unterwegs"].includes(f.status) ? knopf("rek-ersatz", "Ersatz erhalten", "haupt", d, "mdi:package-variant-closed-check") : ""}
 ${f && f.status === "erhalten" && r.ersatz_erhalten_am ? knopf("rek-ersatz-offen", "Ersatz doch nicht da", "", d) : ""}
 ${r.erledigt ? knopf("rek-offen", "Wieder öffnen", "", d) : knopf("rek-erledigt", "Abschließen", "", d, "mdi:check")}
 ${knopf("rek-aendern", "Ändern", "", d, "mdi:pencil-outline")}
@@ -1116,6 +1117,7 @@ ${wert("Art", esc(ART_NAME[L.art] || L.art), L.herkunft === "kundendienst" ? "Ve
 ${wert("Inhalt", (L.modell ? `${L.anzahl}× ${esc(L.modell)}` : `${L.anzahl} ${L.anzahl === 1 ? "Sensor" : "Sensoren"} (Modell unbekannt)`) + (L.transmitter ? ` + ${L.transmitter} Transmitter` : ""), L.art === "quartal" && !(L.korrigiert || []).includes("anzahl") ? "Anzahl nach Einstellung – in der Mail steht keine" : "")}
 ${wert("Zeitraum", L.zeitraum_von ? `${esc(datumText(L.zeitraum_von, tz))} – ${esc(datumText(L.zeitraum_bis, tz))}` : "", L.teil ? (L.letzte ? "vorerst letzte Teillieferung" : "Teillieferung") : "")}
 ${wert("Bestellt", L.bestellt ? esc(tagZeit(L.bestellt, tz, m.heute)) : "")}
+${wert("Bestellnummer", L.bestellnr && L.art !== "shop" ? esc(L.bestellnr) : "")}
 ${wert("Versendet", L.versendet ? esc(tagZeit(L.versendet, tz, m.heute)) : "")}
 ${wert("Zugestellt", L.zugestellt_am ? esc(tagZeit(L.zugestellt_am, tz, m.heute)) : "")}
 ${wert("Sendung", L.sendungsnr ? `<a href="${esc(dhlLink(L.sendungsnr))}" target="_blank" rel="noreferrer">${esc(L.sendungsnr)}</a>` : "")}
@@ -1175,11 +1177,11 @@ ${wert("Eingereicht", esc(tagZeit(f.datum, tz, m.heute)), karte ? "aus der Karte
 ${karte ? wert("Dexcom-Antwort", antwort ? esc(antwort) : `<span class="klein">keine Mail</span>`)
     : feld("Dexcom-Antwort", `<select data-f="antwort" class="voll">${[["mail", "wie aus den Mails"], ["keine", "keine Antwort"], ["ersatz", "Ersatz verschickt"], ["kulanz", "Ersatz aus Kulanz"], ["abgelehnt", "abgelehnt"], ["info", "Antwort ohne Ersatz-Zusage"]].map(([v, t]) => `<option value="${v}"${v === (d.f.antwort ?? (f.antwort_korrigiert ? f.antwort || "keine" : "mail")) ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`,
       f.antwort_korrigiert ? "von Hand geändert" : antwort ? `laut Mail: ${esc(antwort)}${f.antwort_datum ? ` · ${esc(datumText(f.antwort_datum, tz))}` : ""}` : "keine Antwort-Mail erkannt")}
-${wert("Ersatzpaket", L ? `${esc(LIEF_STATUS[L.status] || L.status)}${L.zugestellt_am ? " " + esc(datumText(L.zugestellt_am, tz)) : ""}` : f.ersatz_erhalten_am ? "erhalten " + esc(datumText(f.ersatz_erhalten_am, tz)) + " (von Hand)" : `<span class="klein">nicht erkannt</span>`)}
+${wert("Ersatzpaket", L ? `${esc(LIEF_STATUS[L.status] || L.status)}${L.zugestellt_am ? " " + esc(datumText(L.zugestellt_am, tz)) : ""}${L.bestellnr && L.status === "bestellt" ? ` · Bestellnr. ${esc(L.bestellnr)}` : ""}` : f.ersatz_erhalten_am ? "erhalten " + esc(datumText(f.ersatz_erhalten_am, tz)) + " (von Hand)" : `<span class="klein">nicht erkannt</span>`)}
 ${karte ? (tr ? wert("Transmitter", esc(`${tr.sn || "ohne Nummer"} vom ${datumText(tr.start, tz)}`)) : wert("Sensor", s ? esc(`${s.modell} vom ${datumText(s.gesetzt, tz)}`) : "")) : feld(txListe.length ? "Gehört zu" : "Sensor", auswahl)}
 ${karte ? "" : feld("Notiz", textfeld("notiz", d.f.notiz ?? f.notiz ?? ""))}
 <div class="aktionen">
-${["offen", "zugesagt", "unterwegs"].includes(f.status) ? knopf("fall-ersatz", "Ersatz erhalten", "haupt", d, "mdi:package-variant-closed-check") : ""}
+${["offen", "zugesagt", "bestellt", "unterwegs"].includes(f.status) ? knopf("fall-ersatz", "Ersatz erhalten", "haupt", d, "mdi:package-variant-closed-check") : ""}
 ${f.status === "erledigt" ? knopf("fall-offen", "Wieder öffnen", "", d) : knopf("fall-erledigt", "Abschließen", "", d, "mdi:check")}
 ${karte && s ? knopf("fall-sensor", "Zum Sensor", "", d, "mdi:needle") : ""}
 ${tr ? knopf("fall-tx", "Zum Transmitter", "", d, "mdi:access-point") : ""}
@@ -1402,7 +1404,7 @@ ha-card { padding: 10px 12px 10px; }
 .zr { white-space: nowrap; text-align: right; color: var(--secondary-text-color); }
 .zr b { color: var(--primary-text-color); font-weight: 600; }
 .zr.fall-erhalten ha-icon { color: var(--success-color, #43a047); }
-.zr.fall-offen ha-icon, .zr.fall-zugesagt ha-icon { color: #f0a020; }
+.zr.fall-offen ha-icon, .zr.fall-zugesagt ha-icon, .zr.fall-bestellt ha-icon { color: #f0a020; }
 .badge { display: inline-flex; align-items: center; gap: 3px; font-size: .92em; padding: 1px 8px; border-radius: 9px; background: rgba(127,127,127,.18); color: var(--primary-text-color); white-space: nowrap; font-weight: 500; flex: none; }
 .badge ha-icon { --mdc-icon-size: 13px; }
 .badge.ok { background: rgba(67,160,71,.2); }

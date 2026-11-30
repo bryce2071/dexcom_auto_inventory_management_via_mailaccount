@@ -258,7 +258,7 @@ class DexcomKern:
         best = a["bestand"]
         akt = a["aktuell"]
         n = a["abl"]["naechste"]
-        offen = len([f for f in a["abl"]["faelle"] if not f["historisch"] and f["status"] in ("offen", "zugesagt", "unterwegs")])
+        offen = len([f for f in a["abl"]["faelle"] if not f["historisch"] and f["status"] in ("offen", "zugesagt", "bestellt", "unterwegs")])
         lief_status = "–"
         lief_text = ""
         unterwegs = [x for x in a["abl"]["lieferungen"] if x["id"] in a["unterwegs"]]

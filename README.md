@@ -34,8 +34,10 @@ mail recognition is tuned to German Dexcom, Dexcom webshop and DHL mails.*
 - **Reklamationen:** Sensor oder Transmitter als reklamiert markieren, Support-Fälle aus den Mails
   (Fallnummer, Antwort „Ersatz verschickt“) zuordnen und überwachen, bis der Ersatz da ist. Erkannt werden die
   Mails des Onlineportals (Fallnummer wie 260101-000123) und die des globalen technischen Supports (seit 11/2026,
-  Fallnummer wie 1-01234567: „Fall erstellt“, „Fallstatus“, „Fall abgeschlossen“). Ein Ersatzpaket
-  für einen Transmitter zählt als Transmitter.
+  Fallnummer wie 1-01234567: „Fall erstellt“, „Fallstatus“, „Fall abgeschlossen“). Die „Ersatzbestellung“
+  dieses Supports (Bestellnummer DE…, ohne Fallnummer) wird dem offenen Fall zugeordnet: Status „Ersatz bestellt“,
+  dann „unterwegs“ und „erhalten“ über Versand- und DHL-Mails. Ein Ersatzpaket für einen Transmitter zählt als
+  Transmitter.
 - **Vorzeitig beendete Sensoren:** Wird ein Sensor mehr als 12 Stunden (einstellbar) vor dem geplanten Ende
   ersetzt oder entfernt, zeigt die Liste, wie viel früher er endete, und die Karte fragt nach dem Grund – aus
   einer Auswahlliste, die du selbst erweitern kannst („+ Neuer Grund …“, in den Einstellungen änderbar) – und
