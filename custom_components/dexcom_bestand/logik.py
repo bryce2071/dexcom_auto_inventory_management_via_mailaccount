@@ -23,7 +23,7 @@ VERLAUF_MAX = 30
 PAPIERKORB = 20
 # Stand der Mail-Erkennung: bei jeder Änderung von _mail_lesen hochzählen – dann liest die Integration beim nächsten
 # Mail-Lauf einmal alle Mails neu, damit schon gelesene Mails mit der neuen Erkennung ausgewertet werden
-ERKENNUNG = 3
+ERKENNUNG = 4
 MELDUNGEN_MAX = 40
 KUNDENSERVICE = "0800 724 6447 (Mo–Fr 8–17 Uhr)"
 
@@ -431,15 +431,24 @@ def _mail_lesen(m, tz):
         return aus
 
     # --- Webshop und Ersatzbestellung des globalen Supports („Deine Dexcom Ersatzbestellung, Nr. DE…“, seit 11/2026:
-    # nennt keine Fallnummer – die Zuordnung zum Fall geschieht in _ableiten) ---
-    mn = re.search(r"\b(DE\d{6,}[A-Z]{0,3})\b", t)
-    if mn and "bestellung" in (b + " " + tl[:300]):
+    # nennt keine Fallnummer – die Zuordnung zum Fall geschieht in _ableiten). Dessen Versandmail „Dexcom - Lieferstatus
+    # DE…“ („deine Dexcom Ersatzlieferung ist unterwegs“) hat keine Sendungsnummer. ---
+    mn = re.search(r"\b(DE\d{6,}[A-Z]{0,3})\b", betr) or re.search(r"\b(DE\d{6,}[A-Z]{0,3})\b", t)
+    if mn and re.search(r"bestellung|lieferstatus|ersatzliefer", b + " " + tl[:300]):
         nr = mn.group(1)
         ersatz = bool(re.search(r"ersatzbestellung|ersatzlieferung|ersatzprodukt|ersatzsensor", b + " " + tl[:800]))
         ms = re.search(r"Sendungsverfolgungsnummer[^0-9]{0,90}(\d{12,22})", t)
         msn = ms or re.search(r"\b(00\d{18})\b", t) or re.search(r"\b(JJD\d{8,22})\b", t)
+        kopf = b + " " + tl[:800]
+        ist_unterwegs = False  # „… ist unterwegs / wurde versandt“ – nicht „wird versendet, sobald …“, „ist noch nicht unterwegs“
+        for mu in re.finditer(r"\b(?:ist|sind|wurde|wurden)\s+(?:heute\s+|jetzt\s+|nun\s+|bereits\s+|soeben\s+)?"
+                              r"(?:unterwegs|auf dem weg|versandt|verschickt|versendet)\b", kopf):
+            if not re.search(r"\bnicht\b|\bnoch kein|\bsobald\b|\bwenn\b|\bfalls\b|\bvoraussichtlich\b",
+                             kopf[max(0, mu.start() - 60):mu.start()]):
+                ist_unterwegs = True
+                break
         if ("sendungsverfolgungsnummer" in tl and re.search(r"auf dem weg|versandt", b + " " + tl[:500])) or (
-                msn and re.search(r"auf dem weg|versandt|versendet|verschickt|unterwegs", b + " " + tl[:800])):
+                msn and re.search(r"auf dem weg|versandt|versendet|verschickt|unterwegs", kopf)) or ist_unterwegs:
             aus.update({"typ": "shop_versand", "bestellnr": nr, "sendungsnr": msn.group(1) if msn else None})
         else:
             anzahl = 0
