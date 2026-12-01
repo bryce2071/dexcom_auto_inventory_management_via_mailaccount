@@ -69,7 +69,7 @@ mail recognition is tuned to German Dexcom, Dexcom webshop and DHL mails.*
 
 1. **Einstellungen → Marketplace → Über Link hinzufügen** und
    `https://github.com/bryce2071/peBs-dexcom_auto_inventory_management_via_mailaccount` eintragen (Typ
-   *Integration*), dann **Dexcom Sensorbestand** installieren und Home Assistant neu starten.
+   *Integration*), dann **peBs Dexcom Sensorbestand** installieren und Home Assistant neu starten.
 2. **Einstellungen → Geräte & Dienste → Integration hinzufügen → Dexcom Sensorbestand**.
 3. Der Einrichtungsdialog fragt alles Nötige ab:
    - **Postfach:** eine vorhandene IMAP-Integration, eigene Zugangsdaten oder ohne Postfach – dazu,
