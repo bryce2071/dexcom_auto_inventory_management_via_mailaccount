@@ -1,0 +1,137 @@
+name: Release
+
+# Legt bei jeder neuen Versionsnummer auf main automatisch Tag und GitHub-Release an.
+# Home Assistant (Marketplace) zeigt dann die Versionsnummer statt der Commit-Kennung
+# und im Update-Dialog die Release-Notes (= Commit-Texte seit dem letzten Release).
+# Die Nummer kommt aus manifest.json (Integration) bzw. aus VERSION in der Karte.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release zur Versionsnummer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Versionsnummer prüfen, Release-Notes schreiben
+        id: version
+        shell: python
+        run: |
+          import glob, json, os, re, subprocess, sys
+
+          def git(*args):
+              return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+
+          def lesen(pfad):
+              with open(pfad, encoding="utf-8") as f:
+                  return f.read()
+
+          def fehler(text):
+              print(f"::error::{text}")
+              sys.exit(1)
+
+          def ausgabe(name, wert):
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+                  f.write(f"{name}={wert}\n")
+
+          JS = re.compile(r"""\b[A-Z_]*VERSION\s*=\s*["'](\d+\.\d+\.\d+[^"']*)["']""")
+          PY = re.compile(r"""^VERSION(?:\s*:\s*\w+)?\s*=\s*["']([^"']+)["']""", re.M)
+
+          # 1. Versionsnummer an allen Stellen lesen – sie muss überall gleich sein
+          quellen = {}
+          manifeste = sorted(glob.glob("custom_components/*/manifest.json"))
+          if manifeste:
+              inhalt = ["custom_components"]
+              for pfad in manifeste:
+                  quellen[pfad] = str(json.loads(lesen(pfad)).get("version") or "")
+              for pfad in sorted(glob.glob("custom_components/*/const.py")):
+                  if treffer := PY.search(lesen(pfad)):
+                      quellen[pfad] = treffer.group(1)
+              for pfad in sorted(glob.glob("custom_components/*/frontend/*.js")):
+                  if treffer := JS.search(lesen(pfad)):
+                      quellen[pfad] = treffer.group(1)
+          else:
+              karte = json.loads(lesen("hacs.json")).get("filename", "")
+              if not karte or not os.path.isfile(karte):
+                  fehler("hacs.json: Kartendatei („filename“) nicht gefunden.")
+              treffer = JS.search(lesen(karte))
+              if not treffer:
+                  fehler(f'{karte}: keine Versionsnummer gefunden (const VERSION = "x.y.z").')
+              quellen[karte] = treffer.group(1)
+              inhalt = [karte]
+
+          if len(set(quellen.values())) != 1:
+              fehler("Versionsnummern stimmen nicht überein: "
+                     + ", ".join(f"{p} = {v or 'fehlt'}" for p, v in quellen.items()))
+          version = next(iter(quellen.values()))
+          if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+              fehler(f"Versionsnummer „{version}“ hat nicht die Form x.y.z.")
+          ausgabe("version", version)
+
+          # 2. Gibt es die Nummer schon? Dann darf sich am Inhalt nichts geändert haben.
+          def schluessel(v):
+              return tuple(int(x) for x in v.split("."))
+
+          tags = [t for t in git("tag", "--list").split() if re.fullmatch(r"\d+\.\d+\.\d+", t)]
+          if version in tags:
+              if subprocess.run(["git", "diff", "--quiet", version, "HEAD", "--", *inhalt]).returncode:
+                  fehler(f"Inhalt geändert, aber die Versionsnummer ist noch {version}. Ohne neue Nummer "
+                         "bekommt Home Assistant kein Update – bitte die Nummer erhöhen (überall gleich).")
+              print(f"Versionsnummer {version} ist schon veröffentlicht.")
+              sys.exit(0)
+          letzte = max(tags, key=schluessel) if tags else None
+          if letzte and schluessel(version) <= schluessel(letzte):
+              fehler(f"Versionsnummer {version} ist nicht höher als das letzte Release {letzte}.")
+
+          # 3. Release-Notes aus den Commit-Texten
+          TRAILER = re.compile(r"^(co-authored-by|claude-session|signed-off-by):", re.I)
+
+          def abschnitte(*args):
+              teile = []
+              for eintrag in git("log", "--no-merges", "--format=%x1e%B", *args).split("\x1e"):
+                  zeilen = [z.rstrip() for z in eintrag.strip().splitlines() if not TRAILER.match(z.strip())]
+                  text = "\n".join(zeilen).strip()
+                  if text:
+                      betreff, _, rest = text.partition("\n")
+                      teile.append(f"### {betreff.strip()}\n\n{rest.strip()}".strip())
+              return teile
+
+          if letzte:
+              kopf = ""
+              teile = abschnitte(f"{letzte}..HEAD", "--", *inhalt)
+          else:
+              kopf = ("Erste Version mit Versionsnummer: Home Assistant zeigt ab jetzt diese Nummer statt "
+                      "der Commit-Kennung, und bei jedem Update stehen hier die Änderungen.\n\n"
+                      "Letzte Änderung vor dieser Version:\n\n")
+              quelle = manifeste[0] if manifeste else inhalt[0]
+              teile = abschnitte("-1", "-G", r"""VERSION *= *["']|"version" *:""", "--", quelle)
+          notizen = kopf + ("\n\n".join(teile) or "Keine Beschreibung.")
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "release-notes.md"), "w", encoding="utf-8") as f:
+              f.write(notizen + "\n")
+          print(notizen)
+
+      - name: Release anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "Release $VERSION gibt es schon."
+            exit 0
+          fi
+          notizen=(--notes-file "$RUNNER_TEMP/release-notes.md")
+          [ -f "$RUNNER_TEMP/release-notes.md" ] || notizen=(--generate-notes)
+          gh release create "$VERSION" --target "$GITHUB_SHA" --title "$VERSION" "${notizen[@]}" --latest
